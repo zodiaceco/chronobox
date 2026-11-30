@@ -828,9 +828,9 @@ test('--all reads a quiet Chronobox only when it queues something', async () => 
   chain.mine(600n);
   await w.poll();
   assert.equal(chain.calls.filter((c) => c === 'eth_call').length, 0);
-  // Two searches: the known Delays (for withdrawals and for a recovery), and new Delays from the factory. Never all contracts.
-  assert.equal(chain.calls.filter((c) => c === 'eth_getLogs').length, 2);
-  assert.deepEqual(chain.logQueries.slice(-2), [[DELAY, predictRecoveryDelay(SAFE)], [MODULE_PROXY_FACTORY]]);
+  // One search: new Delays from the factory, and the known Delays (for withdrawals and for a recovery). Never all contracts.
+  assert.equal(chain.calls.filter((c) => c === 'eth_getLogs').length, 1);
+  assert.deepEqual(chain.logQueries.slice(-1), [[MODULE_PROXY_FACTORY, DELAY, predictRecoveryDelay(SAFE)]]);
 
   // Something waits: the vault is read on every poll until the queue is empty again.
   chain.mine(12n);
@@ -1122,7 +1122,7 @@ test('--all: the overlap finds each log one time, and costs no request', async (
     asked.length = 0;
     await w.poll();
     assert.equal(w.calls.read, 0, 'the log in the overlap was handled: not read again');
-    assert.equal(asked.length, 2, 'one request for the Delays and one for the factory, as without an overlap');
+    assert.equal(asked.length, 1, 'one request for the Delays and the factory, as without an overlap');
     assert.ok(asked.every((q) => q.from <= at), 'the overlap goes back to it');
     assert.equal(w.state.lastBlock, chain.head);
   }
@@ -1181,7 +1181,7 @@ test('--all: an RPC that refuses the overlap is searched without it, and the sea
     asked.length = 0;
     assert.equal(await w.poll(), true);
     assert.equal(w.state.lastBlock, chain.head);
-    assert.equal(w.calls.scan.eth_getLogs, 4, 'one more try for each search, and no splitting');
+    assert.equal(w.calls.scan.eth_getLogs, 5, 'one try in one request, one more for each of the two, and no splitting');
   }
   assert.match(hooks().at(-1)!.json.title, /^New request/);
 });

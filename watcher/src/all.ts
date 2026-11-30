@@ -15,7 +15,7 @@
 import * as crypto from 'node:crypto';
 import {
   MASTER_COPY, MODULE_PROXY_FACTORY, RevertError, TOPIC_DISABLED_MODULE, TOPIC_ENABLED_MODULE, TOPIC_MODULE_PROXY_CREATION, TOPIC_TRANSACTION_ADDED,
-  type RpcCounts, callsByMethod, encAddr, hex, readHead, strip, toAddr, totalCalls,
+  type Rpc, type RpcCounts, callsByMethod, encAddr, hex, readHead, strip, toAddr, totalCalls,
 } from './chain.ts';
 import { predictRecoveryDelay } from './guardian.ts';
 import { MULTICALL_NETWORKS } from './multicall.ts';
@@ -77,6 +77,12 @@ const CHECK_TRIES = 3;
 /** A vault whose read fails while the chain can be read waits 1, 2, 4 ... minutes before the next read, an hour at most. */
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+/** What a Delay logs when something is asked for, or when a wallet comes or goes. */
+const DELAY_TOPICS = [TOPIC_TRANSACTION_ADDED, TOPIC_ENABLED_MODULE, TOPIC_DISABLED_MODULE];
+/** What the factory logs for a new module. The third topic says which kind. */
+const DELAY_KIND = '0x' + encAddr(MASTER_COPY.delay);
+/** The search in one request is only a way to save one: it gets less time than the two that follow when it fails. */
+export const SEARCH_TIMEOUT_MS = 5_000;
 /** How long a vault whose batches failed is read without them (ms). */
 const SINGLE_MS = 3_600_000;
 /** Delays per eth_getLogs request for the requests of known Chronoboxes. */
@@ -383,15 +389,16 @@ export class AllWatcher {
           }
         }
         logs ??= await probe.getLogs(from, to, topics, address);
-        return logs.filter((l) => {
-          // With the hash of the block: a log that a reorganisation moved is a new one.
-          const id = JSON.stringify([l.blockHash ?? l.blockNumber, l.logIndex, l.address, l.topics]);
-          const key = crypto.createHash('sha256').update(id).digest('base64').slice(0, 22);
-          if (seen.has(key)) return false;
-          seen.set(key, Number(BigInt(l.blockNumber)));
-          return true;
-        });
+        return unhandled(logs);
       };
+      const unhandled = (logs: any[]) => logs.filter((l) => {
+        // With the hash of the block: a log that a reorganisation moved is a new one.
+        const id = JSON.stringify([l.blockHash ?? l.blockNumber, l.logIndex, l.address, l.topics]);
+        const key = crypto.createHash('sha256').update(id).digest('base64').slice(0, 22);
+        if (seen.has(key)) return false;
+        seen.set(key, Number(BigInt(l.blockNumber)));
+        return true;
+      });
       const byDelay = new Map(Object.entries(s.vaults).map(([vault, k]) => [k.delay, vault]));
       // The requests of the Chronoboxes it knows, and a wallet that comes or goes without a request: wallet and
       // guardian together, or a recovery. Only their Delays can emit these logs. The Recovery Delay of a vault may
@@ -399,18 +406,21 @@ export class AllWatcher {
       const watched = new Map(byDelay);
       for (const vault of Object.keys(s.vaults)) watched.set(predictRecoveryDelay(vault), vault);
       const all = [...watched.keys()];
-      for (let i = 0; i < all.length; i += ADDRESSES_PER_QUERY) {
-        for (const l of await search([[TOPIC_TRANSACTION_ADDED, TOPIC_ENABLED_MODULE, TOPIC_DISABLED_MODULE]], all.slice(i, i + ADDRESSES_PER_QUERY))) {
-          const vault = watched.get(String(l.address).toLowerCase());
-          if (vault) touched.add(vault);
-        }
+      const one = await this.searchInOne(rpc, start, from, to, all.slice(0, ADDRESSES_PER_QUERY - 1));
+      const requests = one ? unhandled(one.requests) : [];
+      for (let i = one ? ADDRESSES_PER_QUERY - 1 : 0; i < all.length; i += ADDRESSES_PER_QUERY) {
+        requests.push(...await search([DELAY_TOPICS], all.slice(i, i + ADDRESSES_PER_QUERY)));
+      }
+      for (const l of requests) {
+        const vault = watched.get(String(l.address).toLowerCase());
+        if (vault) touched.add(vault);
       }
       // New Delays, from the factory. Every Chronobox deploys its Delay there.
       const queue = s.queue ?? [];
       const born = { ...s.born };
       const waiting = new Set(queue);
       let dropped = 0;
-      const created = await search([TOPIC_MODULE_PROXY_CREATION, null, '0x' + encAddr(MASTER_COPY.delay)], MODULE_PROXY_FACTORY);
+      const created = one ? unhandled(one.created) : await search([TOPIC_MODULE_PROXY_CREATION, null, DELAY_KIND], MODULE_PROXY_FACTORY);
       for (const l of created) {
         if (String(l.address).toLowerCase() !== MODULE_PROXY_FACTORY || toAddr(strip(l.topics[2] ?? '')) !== MASTER_COPY.delay) continue;
         const delay = toAddr(strip(l.topics[1]));
@@ -438,6 +448,34 @@ export class AllWatcher {
     s.seen = flood ? [] : kept.map(([key, n]) => [n, key]);
     this.announce();
     return { chain: { chainId, head, timestamp }, now, touched };
+  }
+
+  /**
+   * The logs of these Delays and the new Delays of the factory, with the overlap, in one request. Null when that is not
+   * possible or the RPC refuses: then they are searched in two. So this can only save a request.
+   *
+   * The request cannot ask for the kind of a new module (a Delay has the hash of its request in that topic), so the
+   * answer has every new module of the factory, which anybody can make. Only what the two requests would find is kept.
+   */
+  private async searchInOne(rpc: Rpc, start: number, from: number, to: number, delays: string[]): Promise<{ requests: any[]; created: any[] } | null> {
+    // Without a Delay there is one request anyway. More blocks than one request takes: not in one.
+    if (delays.length === 0 || start > from) return null;
+    try {
+      const logs: unknown = await rpc.call('eth_getLogs', [
+        { address: [MODULE_PROXY_FACTORY, ...delays], topics: [[...DELAY_TOPICS, TOPIC_MODULE_PROXY_CREATION]], fromBlock: hex(start), toBlock: hex(to) },
+      ], SEARCH_TIMEOUT_MS);
+      if (!Array.isArray(logs)) throw new Error('the answer is not a list');
+      const known = new Set(delays);
+      const of = (l: any) => String(l.address).toLowerCase();
+      const topic = (l: any, i: number) => String(l.topics[i]).toLowerCase();
+      return {
+        requests: logs.filter((l) => known.has(of(l)) && DELAY_TOPICS.includes(topic(l, 0))),
+        created: logs.filter((l) => of(l) === MODULE_PROXY_FACTORY && topic(l, 0) === TOPIC_MODULE_PROXY_CREATION && topic(l, 2) === DELAY_KIND),
+      };
+    } catch (e) {
+      this.log(`the search in one request failed, so it is done in two: ${errText(e)}`);
+      return null;
+    }
   }
 
   /**
