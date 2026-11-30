@@ -337,6 +337,8 @@ try {
   ok("off");
 
   assert.ok(checked.counts.calls > 100 && checked.counts.failed === 0, JSON.stringify(checked.counts));
+  assert.ok(checked.counts.searches > 5 && checked.counts.requests > 5, JSON.stringify(checked.counts));
+  ok(`${checked.counts.searches} searches in one request found what two find: ${checked.counts.requests} logs of Delays, ${checked.counts.created} new Delays`);
   ok(`${checked.counts.calls} calls in ${checked.counts.batches} requests answered as they do alone`);
   console.log("\nAll recovery alert checks passed.");
 } finally {
