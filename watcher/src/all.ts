@@ -13,8 +13,8 @@
 // every question of the bot reads it again under the lock "all", because on Vercel a cron run and the webhook
 // work at the same time, in different places.
 import {
-  MASTER_COPY, MODULE_PROXY_FACTORY, RevertError, TOPIC_MODULE_PROXY_CREATION,
-  type RpcCounts, callsByMethod, encAddr, hex, strip, toAddr, totalCalls,
+  MASTER_COPY, MODULE_PROXY_FACTORY, RevertError, TOPIC_DISABLED_MODULE, TOPIC_ENABLED_MODULE, TOPIC_MODULE_PROXY_CREATION, TOPIC_TRANSACTION_ADDED,
+  type RpcCounts, type Rpc, callsByMethod, encAddr, hex, strip, toAddr, totalCalls,
 } from './chain.ts';
 import { predictRecoveryDelay } from './guardian.ts';
 import type { Config } from './config.ts';
@@ -33,8 +33,12 @@ type Known = {
   waiting?: boolean;
   /** The chain time (s) of its next alert that only time brings (nextAlertAt). The poll reads it then. */
   dueAt?: number;
-  /** The contracts whose logs mean it changed, besides its Delay and Recovery Delay (watchedBy). From its last read. */
+  /** The contracts whose logs mean it changed (watchedBy). From its last read. */
   watch?: string[];
+  /** Up to this block it is known: it was read there, or the quiet check found no log of its contracts up to there. */
+  seenBlock?: number;
+  /** The quiet check of it alone failed: until this time (ms) it is read in each poll, without a check. */
+  loudUntil?: number;
   heartbeatAt?: number;
   /** When the last read of this vault began (ms). The poll reads the vaults that waited longest first. */
   lookedAt?: number;
@@ -72,6 +76,14 @@ const ADDRESSES_PER_QUERY = 100;
  * come without a log: the Delay 1.0.1 removes void requests in skipExpired() without one.
  */
 export const RECHECK_MS = 3_600_000;
+/** A vault with more contracts to watch is read in each poll. A Chronobox has seven at most; anybody can make one with more. */
+export const MAX_WATCHED = 10;
+/** The most requests of one quiet check, and how long it may take (ms). What it did not get to is read. */
+export const QUIET_QUERIES = 16;
+const QUIET_MS = 10_000;
+const QUIET_TIMEOUT_MS = 5_000;
+/** How long a vault whose quiet check failed is read without one (ms). */
+const LOUD_MS = 3_600_000;
 
 export type AllOptions = {
   fetch?: FetchFn;
@@ -333,7 +345,10 @@ export class AllWatcher {
     const due = nextAlertAt(ws, BigInt(chain?.timestamp ?? now));
     if (due === undefined) delete known.dueAt;
     else known.dueAt = Number(due);
-    if (ws.settings) known.watch = watchedBy(ws);
+    // A list that is too long is not kept (anybody can make one): that vault is read in each poll.
+    const watch = watchedBy(ws);
+    known.watch = watch.length <= MAX_WATCHED ? watch : [];
+    if (ok) known.seenBlock = ws.lastBlock;
     known.heartbeatAt = ws.lastHeartbeat;
     return ok;
   }
@@ -362,24 +377,17 @@ export class AllWatcher {
     // A long way behind (the first start with START_BLOCK, or after an outage): one part per poll.
     const to = this.cfg.maxScanBlocks > 0 ? Math.min(head, from + this.cfg.maxScanBlocks - 1) : head;
     if (from <= to) {
-      // Every log of the contracts of the Chronoboxes it knows: a request, a wallet that comes or goes, a change of
-      // a setting, a call of a module of the Safe, a change of the Council Safe. A vault is read when one of its
-      // contracts logs something (or when an alert of it is due), so these must be all the contracts whose change it
-      // tells of. The Recovery Delay of a vault may not be made: then it has no logs. Logs that anybody can cause (money
-      // sent to the Safe) cost a read, never more than one in each poll.
-      const watched = new Map<string, Set<string>>();
-      const watch = (address: string, vault: string) => {
-        const a = address.toLowerCase();
-        if (!watched.has(a)) watched.set(a, new Set());
-        watched.get(a)!.add(vault);
-      };
-      for (const [vault, k] of Object.entries(s.vaults)) {
-        for (const a of [k.delay, predictRecoveryDelay(vault), ...(k.watch ?? [])]) watch(a, vault);
-      }
+      // The requests of the Chronoboxes it knows, and a wallet that comes or goes without a request: wallet and
+      // guardian together, or a recovery. Only their Delays can emit these logs. The Recovery Delay of a vault may
+      // not be made: then it has no logs. Nothing that somebody else chose belongs in this search: when it fails, no
+      // Chronobox on the network is found or looked at. Other contracts are for checkQuiet, which may fail.
+      const watched = new Map(Object.entries(s.vaults).map(([vault, k]) => [k.delay, vault]));
+      for (const vault of Object.keys(s.vaults)) watched.set(predictRecoveryDelay(vault), vault);
       const all = [...watched.keys()];
       for (let i = 0; i < all.length; i += ADDRESSES_PER_QUERY) {
-        for (const l of await probe.getLogs(from, to, [], all.slice(i, i + ADDRESSES_PER_QUERY))) {
-          for (const vault of watched.get(String(l.address).toLowerCase()) ?? []) touched.add(vault);
+        for (const l of await probe.getLogs(from, to, [[TOPIC_TRANSACTION_ADDED, TOPIC_ENABLED_MODULE, TOPIC_DISABLED_MODULE]], all.slice(i, i + ADDRESSES_PER_QUERY))) {
+          const vault = watched.get(String(l.address).toLowerCase());
+          if (vault) touched.add(vault);
         }
       }
       // New Delays, from the factory. Every Chronobox deploys its Delay there.
@@ -404,6 +412,59 @@ export class AllWatcher {
     s.lastBlock = to;
     this.announce();
     return { chain: { chainId, head, timestamp: BigInt(block.timestamp) }, now, touched, covered: to === head };
+  }
+
+  /**
+   * Which vaults in which something waits did not change up to `head`: none of their contracts logged anything since
+   * the block they are known to. Their seenBlock moves to the head, and the poll need not read them.
+   *
+   * Anybody can make a vault whose Safe or cancellers log without end, so that an RPC refuses the answer. So this can
+   * only save reads: it never throws, holds back no cursor, and a vault it could not check is read, as without it. A
+   * request that fails is split, down to one vault. That one is then left out for a while, so it cannot use up the
+   * requests of each poll. Requests, time and addresses are bounded.
+   */
+  private async checkQuiet(rpc: Rpc, head: number): Promise<void> {
+    const until = this.clock() + QUIET_MS;
+    let left = QUIET_QUERIES;
+    const check = async (group: Known[]): Promise<void> => {
+      if (left <= 0 || this.clock() > until) return;
+      left--;
+      const from = Math.min(...group.map((k) => k.seenBlock!)) + 1;
+      try {
+        const logs = await rpc.call('eth_getLogs', [{ address: [...new Set(group.flatMap((k) => k.watch!))], topics: [], fromBlock: hex(from), toBlock: hex(head) }]);
+        const last = new Map<string, number>();
+        for (const l of logs) {
+          const a = String(l.address).toLowerCase();
+          const n = Number(BigInt(l.blockNumber));
+          last.set(a, Math.max(last.get(a) ?? 0, n));
+        }
+        for (const k of group) if (!k.watch!.some((a) => (last.get(a) ?? 0) > k.seenBlock!)) k.seenBlock = head;
+      } catch (e) {
+        if (group.length === 1) {
+          group[0].loudUntil = this.clock() + LOUD_MS;
+          this.log(`the logs of the Chronobox with the Delay ${group[0].delay} cannot be read, so it is read in each poll: ${errText(e)}`);
+          return;
+        }
+        const half = Math.ceil(group.length / 2);
+        await check(group.slice(0, half));
+        await check(group.slice(half));
+      }
+    };
+    let group: Known[] = [];
+    let size = 0;
+    for (const k of Object.values(this.state.vaults)) {
+      // Not one that is read in this poll anyway, and no wide range (after an outage): reading it is cheaper.
+      if (!k.waiting || k.active || !k.watch?.length || k.watch.length > MAX_WATCHED || k.seenBlock === undefined) continue;
+      if ((k.loudUntil ?? 0) > this.clock() || k.seenBlock >= head || head - k.seenBlock > this.cfg.logChunk) continue;
+      if (size + k.watch.length > ADDRESSES_PER_QUERY) {
+        await check(group);
+        group = [];
+        size = 0;
+      }
+      group.push(k);
+      size += k.watch.length;
+    }
+    if (group.length) await check(group);
   }
 
   /**
@@ -452,11 +513,10 @@ export class AllWatcher {
   }
 
   /**
-   * One poll. A vault changes only through its contracts, and they log each change. So a vault is read when one of
-   * them logged something, when an alert that only time brings is due (a wait that ends, a request that ends soon),
-   * when its heartbeat is due, and at least once in RECHECK_MS while something waits in it. A vault that is new, has
-   * alerts to send or could not be read is read in each poll. When the search did not reach the head, each vault in
-   * which something waits is read, as if every one of them had logged something.
+   * One poll. A vault where nothing waits is read when its Delay or Recovery Delay logged something. One where
+   * something waits is read unless checkQuiet shows that none of its contracts logged anything since it was last known,
+   * and at least once in RECHECK_MS. Both are read when an alert that only time brings is due (nextAlertAt), when the
+   * heartbeat is due, and in each poll while they are new, have alerts to send or could not be read.
    * Throws BusyError at once if another poll or a question of the bot holds the lock.
    */
   poll(opts: PollOptions = {}): Promise<boolean> {
@@ -495,6 +555,12 @@ export class AllWatcher {
     // Only when the chain could be read: else a failed check says nothing about the Delay.
     if (ok) await this.check(probe, opts.deadline === undefined ? undefined : started + Math.max(0, opts.deadline - started) / 4);
     await this.opts.telegram?.ready();
+    // After the search and its save: whatever happens here, they are done.
+    if (chain && covered) {
+      const quiet = new Watcher({ ...this.cfg, dryRun: true }, { fetch: this.opts.fetch, log: this.opts.log, rpcCounts: calls.scan });
+      quiet.rpc.timeoutMs = QUIET_TIMEOUT_MS;
+      await this.checkQuiet(quiet.rpc, chain.head);
+    }
     const beat = this.cfg.heartbeatHours * 3600;
     const chainId = s.chainId;
     const due = Object.entries(s.vaults).filter(([vault, known]) => {
@@ -504,8 +570,8 @@ export class AllWatcher {
       return known.active ||
         (heard && beat > 0 && now - (known.heartbeatAt ?? 0) >= beat) ||
         (known.dueAt !== undefined && now >= known.dueAt) ||
-        // Without a search up to the head, a vault in which something waits is read in each poll, as before.
-        (Boolean(known.waiting) && (!covered || this.clock() - (known.lookedAt ?? 0) >= RECHECK_MS));
+        // Where something waits, it is read unless it is known up to the head (checkQuiet).
+        (Boolean(known.waiting) && (!chain || (known.seenBlock ?? -1) < chain.head || this.clock() - (known.lookedAt ?? 0) >= RECHECK_MS));
     });
     // The vaults that waited longest first. A poll that runs out of time goes on there the next time, so vaults
     // that are always busy cannot keep the others from being read.

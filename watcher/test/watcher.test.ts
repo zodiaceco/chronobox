@@ -829,10 +829,9 @@ test('--all reads a Chronobox only when one of its contracts logs something, or 
   chain.mine(600n);
   await w.poll();
   assert.equal(reads(), 0);
-  // Two searches: the contracts of the known Chronobox (its Delay, its Recovery Delay, its Safe), and new Delays from
-  // the factory. Never all contracts.
+  // Two searches: the known Delays, and new Delays from the factory. Nothing that somebody else chose.
   assert.equal(chain.calls.filter((c) => c === 'eth_getLogs').length, 2);
-  assert.deepEqual(chain.logQueries.slice(-2), [[DELAY, predictRecoveryDelay(SAFE), SAFE], [MODULE_PROXY_FACTORY]]);
+  assert.deepEqual(chain.logQueries.slice(-2), [[DELAY, predictRecoveryDelay(SAFE)], [MODULE_PROXY_FACTORY]]);
 
   // A request: read once, for its alert.
   chain.mine(12n);
@@ -886,6 +885,13 @@ test('--all sends the same alerts at the same polls as a watcher that reads in e
   await step('a withdrawal to a stranger');
   chain.mine(600n);
   await step('ten quiet minutes');
+  // Read ten minutes before the first wait ends, so the hourly read cannot stand in for the one that is due then.
+  const readyAt = chain.queue[0].createdAt + 2n * DAY;
+  chain.mine(readyAt - 600n - chain.now());
+  await step('ten minutes before the first wait ends');
+  chain.mine(660n);
+  await step('the first wait ends, within the hour of the last read');
+  assert.ok(of('/hook').some((e) => e.startsWith('ready #0')), 'told at once');
   await days(3, 'both waits end');
   chain.execute();
   await step('the first withdrawal is carried out');
@@ -964,6 +970,74 @@ test('--all: when the search does not reach the head, a vault in which something
   chain.mine(600n);
   await w.poll();
   assert.ok(chain.calls.filter((c) => c === 'eth_call').length > 0, 'read without a log: the search did not reach the head');
+});
+
+// Anybody can make a Chronobox with a Safe or a canceller that logs without end: an RPC refuses its logs, at any range.
+for (const [what, loud] of [['a canceller', '0x' + 'e'.repeat(40)], ['the Safe', SAFE]] as const) {
+  test(`--all: ${what} whose logs the RPC refuses stops neither the search nor its own alerts`, async () => {
+    chain.withCancel();
+    chain.rolesModules = [OWNER_WALLET, '0x' + 'e'.repeat(40)];
+    let refused = 0;
+    let now = 1_000_000;
+    const fetchFn = (async (url: any, init: any) => {
+      const m = JSON.parse(String(init?.body ?? '{}'));
+      if (m.method === 'eth_getLogs' && !m.params[0].topics?.length && [m.params[0].address].flat().includes(loud)) {
+        refused++;
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32005, message: 'query returned more than 10000 results' } }));
+      }
+      return fetch(url, init);
+    }) as typeof fetch;
+    const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn, clock: () => now });
+    await w.poll();
+    chain.create();
+    await w.poll();
+    chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+    await w.poll();
+    for (let i = 0; i < 5; i++) {
+      chain.mine(60n);
+      now += 60_000;
+      assert.equal(await w.poll(), true);
+      assert.equal(w.state.lastBlock, chain.head, 'the search goes on');
+      assert.equal(w.calls.read, 1, 'what cannot be checked is read');
+    }
+    assert.equal(refused, 1, 'it is left out for a while, so it costs no request in each poll');
+    chain.execute();
+    await w.poll();
+    assert.match(hooks().at(-1)!.json.title, /^Done/);
+    // A new Chronobox is still found.
+    fakeChronobox(chain);
+    chain.mine(12n);
+    chain.otherCreated.push({ delay: FAKE_DELAY, block: chain.head });
+    await w.poll();
+    assert.ok(w.state.vaults[FAKE_SAFE]);
+  });
+}
+
+// The quiet check alone: many vaults in which something waits, and an RPC that refuses the logs of some.
+const quietRun = async (n: number, refuse: (addrs: string[]) => boolean, vaultOf: (i: number) => object = () => ({})) => {
+  const w = all();
+  const addr = (i: number) => '0x' + (i + 1).toString(16).padStart(40, '0');
+  for (let i = 0; i < n; i++) (w.state.vaults as any)[addr(i)] = { delay: addr(i), active: false, waiting: true, watch: [addr(i)], seenBlock: 10, ...vaultOf(i) };
+  let asked = 0;
+  const rpcOf = { call: async (_m: string, [f]: any[]) => { asked++; if (refuse(f.address)) throw new Error('too many results'); return []; } };
+  await (w as any).checkQuiet(rpcOf, 20);
+  const vaults = Object.values(w.state.vaults);
+  return { asked, quiet: vaults.filter((k) => k.seenBlock === 20).length, loud: vaults.filter((k) => k.loudUntil).length, addr };
+};
+
+test('--all: the quiet check splits a refused request down to the loud vault, and its work is bounded', async () => {
+  const bad = '0x' + (8).toString(16).padStart(40, '0');
+  const one = await quietRun(64, (a) => a.includes(bad));
+  assert.equal(one.quiet, 63, 'the neighbours of the loud one are not read');
+  assert.equal(one.loud, 1);
+  assert.ok(one.asked <= 16, String(one.asked));
+  const everything = await quietRun(1000, () => true);
+  assert.equal(everything.quiet, 0, 'what was not checked is read');
+  assert.ok(everything.asked <= 16, String(everything.asked));
+  // Too many contracts, a wide range, never read: not asked for, so read.
+  assert.deepEqual(await quietRun(1, () => false, () => ({ watch: Array.from({ length: 11 }, (_, i) => '0x' + i) })).then((r) => [r.asked, r.quiet]), [0, 0]);
+  assert.deepEqual(await quietRun(1, () => false, () => ({ seenBlock: -5000 })).then((r) => [r.asked, r.quiet]), [0, 0]);
+  assert.deepEqual(await quietRun(1, () => false, () => ({ seenBlock: undefined })).then((r) => [r.asked, r.quiet]), [0, 0]);
 });
 
 test('--all does not read logs of unknown contracts: an older Chronobox is found by START_BLOCK or by a Start', async () => {
