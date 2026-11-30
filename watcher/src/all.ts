@@ -48,6 +48,8 @@ export type AllState = {
   queue?: string[];
   /** Checks of a Delay in the queue that failed while the chain could be read. */
   tries?: Record<string, number>;
+  /** The block of the log of each Delay in the queue. Its check reads at no earlier block. */
+  born?: Record<string, number>;
   /** Where the searches of the last minutes ended: [block, chain time (s)]. The overlap begins at one of them. */
   ends?: [number, number][];
   /** The logs of the last minutes that were handled: [block, key]. The overlap finds them again. */
@@ -400,6 +402,7 @@ export class AllWatcher {
       }
       // New Delays, from the factory. Every Chronobox deploys its Delay there.
       const queue = s.queue ?? [];
+      const born = { ...s.born };
       const waiting = new Set(queue);
       let dropped = 0;
       const created = await search([TOPIC_MODULE_PROXY_CREATION, null, '0x' + encAddr(MASTER_COPY.delay)], MODULE_PROXY_FACTORY);
@@ -411,9 +414,11 @@ export class AllWatcher {
         if (queue.length >= MAX_QUEUE) { dropped++; continue; }
         queue.push(delay);
         waiting.add(delay);
+        born[delay] = Number(BigInt(l.blockNumber));
       }
       if (dropped) this.log(`${dropped} new Delays were not queued: ${MAX_QUEUE} wait to be checked already`);
       s.queue = queue;
+      s.born = born;
       if (to < head) this.log(`searched up to block ${to}, ${head - to} blocks to go`);
     }
     s.chainId = chainId;
@@ -435,8 +440,12 @@ export class AllWatcher {
    * past. One batch always runs, so the queue goes down on every poll. Saved after each batch. Call it only when the
    * chain could be read in this poll: then a check that fails is a problem of that Delay (anybody can deploy a Delay
    * whose Safe answers anything). It goes to the back of the queue, and after CHECK_TRIES it is dropped.
+   *
+   * Each check reads at one block: the head of this poll, or the block of the Delay's log when that is later (a poll
+   * can be told an older head than the one before). A node that does not have the block says so, and the check is tried
+   * again. At "latest", a node that lags answers as if the Delay were not there, and it would be dropped for good.
    */
-  private async check(probe: Watcher, deadline: number | undefined): Promise<number> {
+  private async check(probe: Watcher, head: number, deadline: number | undefined): Promise<number> {
     const s = this.state;
     let found = 0;
     let turns = (s.queue ?? []).length;
@@ -446,7 +455,7 @@ export class AllWatcher {
       first = false;
       const batch = s.queue!.slice(0, Math.min(CHECK_PARALLEL, turns));
       turns -= batch.length;
-      const results = await Promise.allSettled(batch.map((delay) => probe.chronoboxOf(delay, 'latest')));
+      const results = await Promise.allSettled(batch.map((delay) => probe.chronoboxOf(delay, hex(Math.max(head, s.born?.[delay] ?? 0)))));
       const again: string[] = [];
       results.forEach((r, i) => {
         const delay = batch[i];
@@ -472,6 +481,9 @@ export class AllWatcher {
       if (s.tries && Object.keys(s.tries).length === 0) delete s.tries;
       await this.save();
     }
+    const born = (s.queue ?? []).flatMap((d) => (s.born?.[d] !== undefined ? [[d, s.born[d]]] : []));
+    if (born.length) s.born = Object.fromEntries(born);
+    else delete s.born;
     return found;
   }
 
@@ -511,7 +523,7 @@ export class AllWatcher {
     // batch always), so that a flood of Delays cannot take the time of the Chronoboxes that are known.
     const started = this.clock();
     // Only when the chain could be read: else a failed check says nothing about the Delay.
-    if (ok) await this.check(probe, opts.deadline === undefined ? undefined : started + Math.max(0, opts.deadline - started) / 4);
+    if (ok && chain) await this.check(probe, chain.head, opts.deadline === undefined ? undefined : started + Math.max(0, opts.deadline - started) / 4);
     await this.opts.telegram?.ready();
     const beat = this.cfg.heartbeatHours * 3600;
     const chainId = s.chainId;
