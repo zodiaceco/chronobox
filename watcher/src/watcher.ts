@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import {
   BURN_ADDRESS, MASTER_COPY, RevertError, Rpc, type RpcCounts, SAFE_GUARD_SLOT, SENTINEL, SEL, TOPIC_SAFE_MODULE_TRANSACTION, TOPIC_TRANSACTION_ADDED,
   TOPIC_MODULE_FAILURE, TOPIC_MODULE_SUCCESS, ZERO_ADDRESS, addressWord, cleanSymbol, decodeAbiString, decodeAddressArray, decodeAddresses, decodeModuleTransaction, strip,
-  decodeAddress, decodeTransactionAdded, decodeUint, encAddr, encUint, hex, proxyCode, toAddr, toBig, word,
+  decodeAddress, decodeTransactionAdded, decodeUint, encAddr, encUint, hex, proxyCode, readHead, toAddr, toBig, word,
 } from './chain.ts';
 import { Batcher } from './multicall.ts';
 import type { Config } from './config.ts';
@@ -497,9 +497,8 @@ export class Watcher {
     if (s.chainId !== undefined && s.chainId !== chainId) {
       throw new ConfigError(`The RPC is on chain ${chainId}, but this watcher watches chain ${s.chainId}. Check RPC_URL.`);
     }
-    const head = polled ? polled.head : Number(await this.rpc.call('eth_blockNumber'));
-    if (polled) this.blockTs.set(head, polled.timestamp);
-    const now = await this.timestampOf(head);
+    const { head, timestamp: now } = polled ?? await readHead(this.rpc);
+    this.blockTs.set(head, now);
     const tag = hex(head);
     const delay = s.delay ?? (await this.resolveDelay(tag));
 

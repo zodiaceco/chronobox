@@ -158,9 +158,10 @@ export function handle(chain: MockChain, method: string, params: any[]): { resul
     case 'eth_chainId': return { result: '0x' + chain.chainId.toString(16) };
     case 'eth_blockNumber': return { result: '0x' + chain.head.toString(16) };
     case 'eth_getBlockByNumber': {
-      const n = Number(BigInt(params[0]));
+      if (params[0] !== 'latest' && !/^0x[0-9a-f]+$/.test(params[0])) return { error: { code: -32602, message: 'the stand-in knows no such block' } };
+      const n = params[0] === 'latest' ? chain.head : Number(BigInt(params[0]));
       if (n > chain.head) return { result: null };
-      return { result: { number: params[0], timestamp: '0x' + chain.ts(n).toString(16) } };
+      return { result: { number: '0x' + n.toString(16), timestamp: '0x' + chain.ts(n).toString(16) } };
     }
     case 'eth_getLogs': {
       const f = params[0];

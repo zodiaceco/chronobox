@@ -285,3 +285,14 @@ export class Rpc {
     throw new Error(`all RPC endpoints failed (${method}); last: ${lastErr}`);
   }
 }
+
+/**
+ * The head block and its time, from one request. Asked for in two, the second can go to a node that lags behind the one
+ * that told the number, and it has no such block.
+ */
+export async function readHead(rpc: Rpc): Promise<{ head: number; timestamp: bigint }> {
+  const b = await rpc.call('eth_getBlockByNumber', ['latest', false]);
+  const isNumber = (x: unknown): x is string => typeof x === 'string' && /^0x[0-9a-f]{1,13}$/i.test(x);
+  if (!isNumber(b?.number) || !isNumber(b?.timestamp)) throw new Error('the head block is not a block');
+  return { head: Number(b.number), timestamp: BigInt(b.timestamp) };
+}

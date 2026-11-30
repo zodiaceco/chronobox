@@ -168,7 +168,7 @@ test('a read with the head of the poll does not ask for the chain again, and nev
   chain.calls.length = 0;
   const stale = new Watcher(config(), { log: (m) => logs.push(m), chain: { chainId: 1, head: last - 5, timestamp: chain.ts(last - 5) } });
   assert.equal(await stale.poll(), true);
-  assert.equal(method('eth_blockNumber'), 1);
+  assert.equal(method('eth_getBlockByNumber'), 1, 'its head, with the time, in one request');
   assert.equal(stale.state.lastBlock, chain.head, 'read at the head of now, not at the older one');
 });
 
@@ -903,7 +903,10 @@ function lagging(nodeOf: (call: { method: string; to: string; nth: number }) => 
   const fetchFn = (async (url: any, init: any) => {
     const m = JSON.parse(String(init?.body ?? '{}'));
     const answer = (x: object) => new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...x }));
-    if (m.method === 'eth_blockNumber' && headOf() !== undefined) return answer({ result: '0x' + headOf()!.toString(16) });
+    if (headOf() !== undefined && (m.method === 'eth_blockNumber' || (m.method === 'eth_getBlockByNumber' && m.params[0] === 'latest'))) {
+      const n = '0x' + headOf()!.toString(16);
+      return answer({ result: m.method === 'eth_blockNumber' ? n : { number: n, timestamp: '0x' + chain.ts(headOf()!).toString(16) } });
+    }
     if (m.method === 'eth_getCode' || m.method === 'eth_call') {
       const to = String(m.method === 'eth_call' ? m.params[0].to : m.params[0]).toLowerCase();
       const tag = String(m.params[1]);
@@ -1015,6 +1018,89 @@ test('--all: a Delay that waits in a state from before this is checked at the he
   await w.poll();
   assert.ok(w.state.vaults[SAFE]);
   assert.equal(w.state.born, undefined, 'also one that an older version left behind');
+});
+
+/** An RPC whose nodes are not level: each request for a block by its number, and each search, can be at one that lags. */
+function uneven() {
+  const st = { old: undefined as number | undefined, head: undefined as ((real: any) => any) | undefined, asked: [] as string[] };
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    const answer = (result: unknown) => new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    if (m.method?.startsWith('eth_getBlock') || m.method === 'eth_blockNumber') st.asked.push(m.method === 'eth_blockNumber' ? m.method : String(m.params[0]));
+    if (m.method === 'eth_getBlockByNumber') {
+      if (m.params[0] === 'latest' && st.head) return answer(st.head((await (await fetch(url, init)).json() as any).result));
+      if (m.params[0] !== 'latest' && st.old !== undefined && Number(BigInt(m.params[0])) > st.old) return answer(null);
+    }
+    // A node that does not have the blocks yet answers without their logs.
+    if (m.method === 'eth_getLogs' && st.old !== undefined) {
+      const j: any = await (await fetch(url, init)).json();
+      return answer(j.result.filter((l: any) => Number(BigInt(l.blockNumber)) <= st.old!));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { st, fetchFn };
+}
+
+test('--all: a poll does not fail when the node after the one that told the head does not have that block yet', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  st.old = chain.head;
+  chain.mine(12n);
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  st.asked.length = 0;
+  assert.equal(await w.poll(), true);
+  assert.equal(w.state.lastBlock, chain.head);
+  assert.deepEqual(st.asked, ['latest'], 'the head and its time, in one request');
+  assert.equal(hooks().length, 1, 'the search was at the node that lags');
+  // The poll went on, so it is the overlap that finds the request.
+  st.old = undefined;
+  chain.mine(12n);
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^New request/);
+});
+
+test('a read that finds its own head takes it and its time from one request', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new Watcher(config(), { log: (m) => logs.push(m), fetch: fetchFn });
+  st.old = chain.head - 1;
+  assert.equal(await w.poll(), true);
+  assert.deepEqual(st.asked, ['latest']);
+  assert.equal(w.state.lastBlock, chain.head);
+});
+
+test('a read does not ask again for the time of its head, also when something was carried out in that block', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new Watcher(config(), { log: (m) => logs.push(m), fetch: fetchFn });
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.mine(2n * DAY);
+  chain.execute();
+  st.asked.length = 0;
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^Done/);
+  assert.deepEqual(st.asked, ['latest']);
+});
+
+test('a head that is no block fails the poll, and nothing is kept of it', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  const before = structuredClone([w.state.lastBlock, w.state.ends, w.state.seen]);
+  for (const bad of [() => null, () => ({}), () => 'latest', (b: any) => ({ ...b, number: null }), (b: any) => ({ ...b, number: '' }), (b: any) => ({ ...b, number: '0x' }), (b: any) => ({ ...b, number: 'latest' }), (b: any) => ({ ...b, number: 12 }),
+    (b: any) => ({ ...b, number: '0x' + 'f'.repeat(64) }), (b: any) => ({ number: b.number }), (b: any) => ({ ...b, timestamp: '' }), (b: any) => ({ ...b, timestamp: '0x' })]) {
+    st.head = bad;
+    chain.mine(12n);
+    assert.equal(await w.poll(), false, String(bad));
+    assert.deepEqual([w.state.lastBlock, w.state.ends, w.state.seen], before);
+  }
+  st.head = undefined;
+  assert.equal(await w.poll(), true);
+  assert.equal(w.state.lastBlock, chain.head);
 });
 
 test('--all: the overlap finds each log one time, and costs no request', async () => {

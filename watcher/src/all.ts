@@ -15,7 +15,7 @@
 import * as crypto from 'node:crypto';
 import {
   MASTER_COPY, MODULE_PROXY_FACTORY, RevertError, TOPIC_DISABLED_MODULE, TOPIC_ENABLED_MODULE, TOPIC_MODULE_PROXY_CREATION, TOPIC_TRANSACTION_ADDED,
-  type RpcCounts, callsByMethod, encAddr, hex, strip, toAddr, totalCalls,
+  type RpcCounts, callsByMethod, encAddr, hex, readHead, strip, toAddr, totalCalls,
 } from './chain.ts';
 import { predictRecoveryDelay } from './guardian.ts';
 import { MULTICALL_NETWORKS } from './multicall.ts';
@@ -359,10 +359,8 @@ export class AllWatcher {
     if (s.chainId !== undefined && s.chainId !== chainId) {
       throw new ConfigError(`The RPC is on chain ${chainId}, but STATE_DIR belongs to chain ${s.chainId}. Check RPC_URL.`);
     }
-    const head = Number(await rpc.call('eth_blockNumber'));
-    const block = await rpc.call('eth_getBlockByNumber', [hex(head), false]);
-    if (!block) throw new Error(`block ${head} not found`);
-    const now = Number(BigInt(block.timestamp));
+    const { head, timestamp } = await readHead(rpc);
+    const now = Number(timestamp);
     const touched = new Set<string>();
     const from = s.lastBlock !== undefined ? s.lastBlock + 1 : this.cfg.startBlock ?? head + 1;
     const seen = new Map((s.seen ?? []).map(([n, key]) => [key, n]));
@@ -439,7 +437,7 @@ export class AllWatcher {
     s.ends = flood ? [[to, now]] : ends;
     s.seen = flood ? [] : kept.map(([key, n]) => [n, key]);
     this.announce();
-    return { chain: { chainId, head, timestamp: BigInt(block.timestamp) }, now, touched };
+    return { chain: { chainId, head, timestamp }, now, touched };
   }
 
   /**
