@@ -41,6 +41,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
+      # The same on a chain without Multicall3: each call is a request of its own.
+      - run: npm test
+        env:
+          MOCK_NO_MULTICALL: "1"
       - run: npm run build
 
   # The app and the alert service against the real contracts, on an anvil fork of Ethereum mainnet. Each test takes a

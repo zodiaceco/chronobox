@@ -34,6 +34,7 @@ import {
   withdrawalTx,
 } from "../src/lib/chronobox.ts";
 import { madeOnFork } from "./fork-hints.ts";
+import { checkedFetch } from "./multicall-check.ts";
 import { AllWatcher, EMAIL_PATH, Email, Telegram, parseConfig } from "../watcher/src/index.ts";
 
 const URL = process.env.FORK_RPC ?? "http://127.0.0.1:8545";
@@ -148,7 +149,8 @@ try {
   // The pages of the alert service, called as the function /api/email calls them.
   const page = (fields: Record<string, string>) =>
     email.handle({ method: "POST", url: EMAIL_PATH, headers: { "x-forwarded-for": "203.0.113.1" }, body: new URLSearchParams(fields).toString() });
-  const watcher = new AllWatcher(config, { log: (line) => logs.push(line), telegram: bot, email });
+  const checked = checkedFetch();
+  const watcher = new AllWatcher(config, { log: (line) => logs.push(line), telegram: bot, email, fetch: checked.fetch });
   assert.equal(await watcher.poll(), true);
   assert.deepEqual(watcher.state.vaults, {});
   ok("first look: no Chronobox, no message");
@@ -379,6 +381,8 @@ try {
   ok("the withdrawal is reported as carried out, and only the decoy as cancelled");
   show(told.map((m) => m.text).join("\n\n"));
 
+  assert.ok(checked.counts.calls > 100 && checked.counts.failed === 0, JSON.stringify(checked.counts));
+  ok(`${checked.counts.calls} calls in ${checked.counts.batches} requests answered as they do alone`);
   console.log("\nAll alert checks passed.");
 } finally {
   await rpc("evm_revert", [snapshot]);

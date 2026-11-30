@@ -255,7 +255,7 @@ export class Rpc {
     this.timeoutMs = timeoutMs;
     this.counts = counts;
   }
-  async call(method: string, params: unknown[] = []): Promise<any> {
+  async call(method: string, params: unknown[] = [], timeoutMs = this.timeoutMs): Promise<any> {
     let lastErr = 'no RPC configured';
     for (let i = 0; i < this.urls.length; i++) {
       const k = (this.idx + i) % this.urls.length;
@@ -265,7 +265,7 @@ export class Rpc {
           method: 'POST',
           headers: { 'content-type': 'application/json', ...rpcAuthHeaders(this.auth, this.urls[k]) },
           body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params }),
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const j: any = await res.json();

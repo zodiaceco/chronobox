@@ -6,6 +6,7 @@ import {
   TOPIC_MODULE_FAILURE, TOPIC_MODULE_SUCCESS, ZERO_ADDRESS, addressWord, cleanSymbol, decodeAbiString, decodeAddressArray, decodeAddresses, decodeModuleTransaction, strip,
   decodeAddress, decodeTransactionAdded, decodeUint, encAddr, encUint, hex, proxyCode, toAddr, toBig, word,
 } from './chain.ts';
+import { Batcher } from './multicall.ts';
 import type { Config } from './config.ts';
 import { type DescribeCtx, type TokenMeta, describeTx } from './describe.ts';
 import { fmtDuration, fmtWhen, lowerFirst, networkName, shortAddr } from './format.ts';
@@ -136,6 +137,8 @@ export type WatcherOptions = {
   chain?: ChainNow;
   /** Which addresses are proxies of the Delay or of Roles, kept by the caller across reads. Proxy code does not change. */
   proxyKinds?: ProxyKinds;
+  /** Put the view calls of a read into one request where that is possible (multicall.ts). Only for the reads of one vault. */
+  batch?: boolean;
 };
 
 /** The network and its head block, with the time of that block. */
@@ -152,6 +155,7 @@ export class Watcher {
   private blockTs = new Map<number, bigint>();
   private proxyKinds: ProxyKinds;
   private chain?: ChainNow;
+  private batcher?: Batcher;
   private telegram?: Telegram;
   private email?: Email;
   private store: Store;
@@ -170,6 +174,7 @@ export class Watcher {
       cfg.rpcServiceKey ? { host: cfg.rpcServiceHost, key: cfg.rpcServiceKey } : undefined, opts.rpcCounts);
     const out = opts.log ?? defaultLog;
     this.log = (m: string) => out(this.redact(m));
+    if (opts.batch) this.batcher = new Batcher(this.rpc, this.log);
     this.store = opts.store ?? (cfg.dryRun ? new DryRunStore(stateFileStore(cfg.stateFile)) : stateFileStore(cfg.stateFile));
     this.key = opts.key ?? 'state';
     this.where = opts.where ?? `STATE_FILE ${cfg.stateFile}`;
@@ -187,6 +192,9 @@ export class Watcher {
     this.state = s;
     this.loaded = true;
   }
+
+  /** Calls that failed in one request were answered alone: do without batches for a while. */
+  get batchFailed(): boolean { return this.batcher?.failed ?? false; }
 
   redact(msg: string): string {
     let out = msg;
@@ -209,7 +217,7 @@ export class Watcher {
   }
 
   private call(to: string, data: string, tag: string): Promise<string> {
-    return this.rpc.call('eth_call', [{ to, data }, tag]);
+    return this.batcher ? this.batcher.call(to, data, tag) : this.rpc.call('eth_call', [{ to, data }, tag]);
   }
   private async callUint(to: string, data: string, tag: string): Promise<bigint> {
     return decodeUint(await this.call(to, data, tag));
