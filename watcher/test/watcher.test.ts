@@ -862,8 +862,8 @@ test('--all reads a Chronobox only when one of its contracts logs something, or 
 });
 
 test('--all sends the same alerts at the same polls as a watcher that reads in every poll', async () => {
-  // The single watcher reads the vault in each poll; --all reads it only on a log, when an alert is due, and once an
-  // hour while something waits. Both poll after each step. Its clock is the time of the chain, as in production.
+  // The single watcher reads the vault in each poll; --all reads it only on a log, when an alert is due, and every
+  // ten minutes while something waits. Both poll after each step. Its clock is the time of the chain, as in production.
   chain.withCancel();
   const net = new AllWatcher(allConfig(), { log: (m) => logs.push(m), clock: () => Number(chain.now()) * 1000 });
   const every = watcher();
@@ -885,12 +885,12 @@ test('--all sends the same alerts at the same polls as a watcher that reads in e
   await step('a withdrawal to a stranger');
   chain.mine(600n);
   await step('ten quiet minutes');
-  // Read ten minutes before the first wait ends, so the hourly read cannot stand in for the one that is due then.
+  // Read five minutes before the first wait ends, so the regular read cannot stand in for the one that is due then.
   const readyAt = chain.queue[0].createdAt + 2n * DAY;
-  chain.mine(readyAt - 600n - chain.now());
-  await step('ten minutes before the first wait ends');
-  chain.mine(660n);
-  await step('the first wait ends, within the hour of the last read');
+  chain.mine(readyAt - 300n - chain.now());
+  await step('five minutes before the first wait ends');
+  chain.mine(360n);
+  await step('the first wait ends, within ten minutes of the last read');
   assert.ok(of('/hook').some((e) => e.startsWith('ready #0')), 'told at once');
   await days(3, 'both waits end');
   chain.execute();
@@ -898,10 +898,10 @@ test('--all sends the same alerts at the same polls as a watcher that reads in e
   chain.enqueue(DELAY, 0n, '0xebb2b4a2' + u(3n * DAY));
   await step('a longer delay is asked for');
   await days(6, 'the second request ends soon and is void, the change waits');
-  // skipExpired logs nothing: --all sees it in its hourly read while something waits.
+  // skipExpired logs nothing: --all sees it in its regular read while something waits.
   chain.skipExpired(1);
-  chain.mine(3601n);
-  await step('the void request is removed, and an hour goes by');
+  chain.mine(601n);
+  await step('the void request is removed, and ten minutes go by');
   chain.execute();
   await step('the longer delay is carried out');
   chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);

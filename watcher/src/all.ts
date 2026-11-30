@@ -73,9 +73,10 @@ const RETRY_MAX_MS = 3_600_000;
 const ADDRESSES_PER_QUERY = 100;
 /**
  * A vault in which something waits is read at least this often, even without a log or an alert due (ms). Some changes
- * come without a log: the Delay 1.0.1 removes void requests in skipExpired() without one.
+ * come without a log: the Delay 1.0.1 removes void requests in skipExpired() without one. And an RPC whose node lags can
+ * answer without a log that is there: this is how late the alert of it can come.
  */
-export const RECHECK_MS = 3_600_000;
+export const RECHECK_MS = 600_000;
 /** A vault with more contracts to watch is read in each poll. A Chronobox has seven at most; anybody can make one with more. */
 export const MAX_WATCHED = 10;
 /** The most requests of one quiet check, and how long it may take (ms). What it did not get to is read. */
