@@ -2,7 +2,7 @@
 import * as http from 'node:http';
 import {
   BURN_ADDRESS, MASTER_COPY, MODULE_PROXY_FACTORY, SEL, SENTINEL, TOPIC_MODULE_FAILURE, TOPIC_MODULE_PROXY_CREATION, TOPIC_MODULE_SUCCESS, TOPIC_SAFE_MODULE_TRANSACTION,
-  TOPIC_TRANSACTION_ADDED, TOPIC_TX_NONCE_SET, encAddr, encUint, proxyCode,
+  TOPIC_TRANSACTION_ADDED, TOPIC_TX_NONCE_SET, encAddr, encUint, proxyCode, MULTICALL3,
 } from '../src/index.ts';
 
 // ---------------------------------------------------------------------------
@@ -64,6 +64,8 @@ export class MockChain {
   maxLogRange = 100000;
   down = false;
   calls: string[] = [];
+  /** The calls inside the Multicall3 requests. */
+  inner: { to: string; data: string }[] = [];
   ts(n: number) { return T0 + 12n * BigInt(n); }
   now() { return this.ts(this.head); }
   mine(seconds: bigint) { this.head += Number(seconds / 12n) + 1; }
@@ -214,6 +216,27 @@ export function handle(chain: MockChain, method: string, params: any[]): { resul
       return { result: out };
     }
     case 'eth_call': {
+      // Multicall3, as it is on chain: each call on its own, success and returned data. Not there with MOCK_NO_MULTICALL.
+      if (params[0].to.toLowerCase() === MULTICALL3) {
+        if (process.env.MOCK_NO_MULTICALL) return { result: '0x' };
+        const d: string = params[0].data.slice(10);
+        const num = (byte: number) => Number(BigInt('0x' + d.slice(byte * 2, byte * 2 + 64)));
+        const n = num(32);
+        const parts = Array.from({ length: n }, (_, i) => {
+          const at = 64 + num(64 + i * 32);
+          const from = at + num(at + 64);
+          const call = { to: '0x' + d.slice(at * 2 + 24, at * 2 + 64), data: '0x' + d.slice((from + 32) * 2, (from + 32 + num(from)) * 2) };
+          chain.inner.push(call);
+          const r: any = handle(chain, 'eth_call', [call, params[1]]);
+          if (r.error && !/revert/.test(r.error.message)) return r;
+          const out = r.error ? '' : r.result.slice(2);
+          return u(r.error ? 0 : 1) + u(64) + u(out.length / 2) + out.padEnd(Math.ceil(out.length / 64) * 64, '0');
+        });
+        const broken = parts.find((x: any) => typeof x !== 'string');
+        if (broken) return broken;
+        let at = n * 32;
+        return { result: '0x' + u(32) + u(n) + parts.map((x: string) => { const o = u(at); at += x.length / 2; return o; }).join('') + parts.join('') };
+      }
       const to = params[0].to.toLowerCase();
       const data: string = params[0].data;
       const sel = data.slice(0, 10);

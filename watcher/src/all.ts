@@ -18,6 +18,7 @@ import {
   type RpcCounts, callsByMethod, encAddr, hex, strip, toAddr, totalCalls,
 } from './chain.ts';
 import { predictRecoveryDelay } from './guardian.ts';
+import { MULTICALL_NETWORKS } from './multicall.ts';
 import type { Config } from './config.ts';
 import { itemStatus, waitLine } from './status.ts';
 import { BusyError, DryRunStore, FileStore, type Store } from './store.ts';
@@ -37,6 +38,8 @@ type Known = {
   /** Reads in a row that failed while the chain could be read, and when to try again (ms). */
   failures?: number;
   retryAt?: number;
+  /** Its batches failed where the calls alone did not: until this time (ms) each call is a request of its own. */
+  singleUntil?: number;
 };
 
 export type AllState = {
@@ -74,6 +77,8 @@ const CHECK_TRIES = 3;
 /** A vault whose read fails while the chain can be read waits 1, 2, 4 ... minutes before the next read, an hour at most. */
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+/** How long a vault whose batches failed is read without them (ms). */
+const SINGLE_MS = 3_600_000;
 /** Delays per eth_getLogs request for the requests of known Chronoboxes. */
 const ADDRESSES_PER_QUERY = 100;
 
@@ -309,6 +314,7 @@ export class AllWatcher {
     return new Watcher({ ...this.cfg, chronobox: vault, delay: known.delay }, {
       fetch: this.opts.fetch, telegram: this.opts.telegram, email: this.opts.email, store: this.store, key: vault, where: `The state of ${vault}`,
       log: (m) => this.log(`${vault.slice(0, 10)}: ${m}`), rpcCounts, chain, proxyKinds: this.proxyKinds,
+      batch: MULTICALL_NETWORKS.has(this.state.chainId ?? 0) && (known.singleUntil ?? 0) <= this.clock(),
     });
   }
 
@@ -330,6 +336,7 @@ export class AllWatcher {
       if (e instanceof BusyError) return null;
       throw e;
     }
+    if (w.batchFailed) known.singleUntil = this.clock() + SINGLE_MS;
     const ws = w.state;
     known.active = Object.keys(ws.items).length > 0 || Object.keys(ws.recoveryItems ?? {}).length > 0 ||
       ws.outbox.length > 0 || ws.failCount > 0 || ws.lastBlock === undefined;

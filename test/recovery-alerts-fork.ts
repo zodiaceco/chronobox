@@ -42,6 +42,7 @@ import {
   withdrawalTx,
 } from "../src/lib/chronobox.ts";
 import { madeOnFork } from "./fork-hints.ts";
+import { checkedFetch } from "./multicall-check.ts";
 import { AllWatcher, RECOVERY_WINDOW, parseConfig } from "../watcher/src/index.ts";
 
 const URL = process.env.FORK_RPC ?? "http://127.0.0.1:8545";
@@ -131,7 +132,8 @@ try {
     } catch { /* not JSON-RPC */ }
     return fetch(input, init);
   };
-  const watcher = new AllWatcher(config, { log: () => {}, fetch: counting });
+  const checked = checkedFetch(counting);
+  const watcher = new AllWatcher(config, { log: () => {}, fetch: checked.fetch });
   const poll = async () => assert.equal(await watcher.poll(), true);
   await poll();
 
@@ -334,6 +336,8 @@ try {
   assert.match(r.done[0].message, /^The recovery is off\. The guardian cannot start a recovery any more\. A recovery that waited can never be carried out now\./);
   ok("off");
 
+  assert.ok(checked.counts.calls > 100 && checked.counts.failed === 0, JSON.stringify(checked.counts));
+  ok(`${checked.counts.calls} calls in ${checked.counts.batches} requests answered as they do alone`);
   console.log("\nAll recovery alert checks passed.");
 } finally {
   await rpc("evm_revert", [snapshot]);
