@@ -38,6 +38,8 @@ export class MockChain {
   otherCreated: { delay: string; block: number }[] = [];
   /** The addresses of each eth_getLogs request. */
   logQueries: string[][] = [];
+  /** The blocks of each log query, [from, to]. */
+  logRanges: [number, number][] = [];
   /**
    * Fixed answers of eth_call, by "<to>:<selector>": hex without 0x, or "revert". For contracts that answer anything.
    * "limit": the node gives up on the call (out of gas, or its own time limit), as for a contract made to burn gas.
@@ -168,6 +170,7 @@ export function handle(chain: MockChain, method: string, params: any[]): { resul
       if (!f.address) return { error: { code: -32602, message: 'the stand-in wants an address' } };
       const addrs: string[] = [f.address].flat().map((x: string) => x.toLowerCase());
       chain.logQueries.push(addrs);
+      chain.logRanges.push([from, to]);
       if (f.topics[0] === TOPIC_MODULE_PROXY_CREATION) {
         if (!addrs.includes(MODULE_PROXY_FACTORY)) return { result: out };
         const created = [...(chain.created === null ? [] : [{ delay: DELAY, block: chain.created }]), ...chain.otherCreated].sort((x, y) => x.block - y.block);
