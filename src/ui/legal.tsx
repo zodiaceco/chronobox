@@ -8,7 +8,7 @@ import { DELAY_DOCS, ROLES_DOCS } from "../lib/chains.ts";
  * commit.
  */
 
-const UPDATED = "25 November 2026";
+const UPDATED = "30 November 2026";
 
 function Ext(props: { href: string; children: ComponentChildren }) {
   return (
@@ -222,6 +222,12 @@ export function PrivacyPage() {
         <p>
           The alert service runs at Vercel Inc., USA, and keeps the encrypted lists at Upstash Inc., USA. They and Resend process the
           data on our behalf. Data goes to the USA on the basis of the Standard Contractual Clauses of the European Commission.
+        </p>
+        <p>
+          When the alert service does not work, it reports this to Functional Software, Inc. (Sentry), USA, on our behalf and on the same
+          basis. A report holds the kind of the error, the network and, if reading a Chronobox or sending its alerts failed, the public
+          address of that Chronobox. It holds no email address, no chat, no IP address of a visitor and no alert. Legal basis: Art.
+          6(1)(f) GDPR, our interest in noticing when alerts do not go out.
         </p>
         <p>
           If you do not want us, Telegram or Resend to know this, do not use our alert service. Its code is public, and you can run it yourself on a server.

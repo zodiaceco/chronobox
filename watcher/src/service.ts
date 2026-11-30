@@ -15,6 +15,7 @@
 import * as crypto from 'node:crypto';
 import { AllWatcher } from './all.ts';
 import { totalCalls } from './chain.ts';
+import { Sentry, type Where } from './sentry.ts';
 import { type Config, parseConfig } from './config.ts';
 import { DEFAULT_POLL_BUDGET_SECONDS, LOCK_TTL_MS } from './limits.ts';
 import { EMAIL_PATH, Email, PAGE_HEADERS } from './email.ts';
@@ -121,7 +122,28 @@ const same = (a: string, b: string) => {
 
 type Setup = { sc: ServiceConfig; store: Store; telegram?: Telegram; email?: Email; log: Log; fetch?: FetchFn };
 
-async function setup(env: Env, deps: Deps): Promise<Setup> {
+/**
+ * Runs a request and reports to Sentry what went wrong in it, after everything else. Without SENTRY_DSN it only runs it.
+ * An error that nothing caught is an answer 500 here: before, the function said "bad request" and nobody knew.
+ */
+async function reported(where: Where, env: Env, deps: Deps, run: (r: Reporter) => Promise<Reply>): Promise<Reply> {
+  const log = deps.log ?? defaultLog;
+  const r: Reporter = { sentry: Sentry.open({ env, where, fetch: deps.fetch, log }), store: null };
+  let reply: Reply;
+  try {
+    reply = await run(r);
+  } catch (e) {
+    r.sentry?.failed(e);
+    reply = failure(e, r.log ?? (() => log('unexpected error')));
+    if (r.checkIn) r.checkIn.ok = false;
+  }
+  await r.sentry?.flush(r.store, r.checkIn);
+  return reply;
+}
+type CheckIn = { ok: boolean; ms: number };
+type Reporter = { sentry: Sentry | null; store: Store | null; log?: Log; checkIn?: CheckIn };
+
+async function setup(env: Env, deps: Deps, r?: Reporter): Promise<Setup> {
   const sc = serviceConfig(env);
   const store = new RedisStore({ ...sc.redis, lockTtlMs: LOCK_TTL_MS, fetch: deps.fetch });
   const out = deps.log ?? defaultLog;
@@ -129,10 +151,12 @@ async function setup(env: Env, deps: Deps): Promise<Setup> {
   const secrets = [sc.redis.token, sc.cronSecret, sc.base.telegramToken, sc.base.alertsKey, sc.base.resendKey, sc.base.rpcServiceKey, sc.base.webhookUrl, ...sc.base.networks.flat()]
     .filter((s): s is string => Boolean(s));
   const log: Log = (m) => out(secrets.reduce((t, s) => t.split(s).join('[secret]'), m));
+  if (r) { r.store = store; r.log = log; }
   const telegram = sc.base.telegramToken ? await Telegram.open(sc.base, { store, fetch: deps.fetch, log }) : undefined;
   const email = sc.base.resendKey ? await Email.open(sc.base, { store, fetch: deps.fetch, log }) : undefined;
   // When somebody stops in one way, the people who get the alerts in the other way are told too.
   if (telegram && email) { telegram.peers.push(email); email.peers.push(telegram); }
+  for (const way of [telegram, email]) if (way) way.onProblem = (kind, error) => r?.sentry?.note({ kind, error });
   return { sc, store, telegram, email, log, fetch: deps.fetch };
 }
 
@@ -156,7 +180,7 @@ function failure(e: unknown, log: Log): Reply {
  * Telegram must send the messages of the bot to this deployment. That is set one time, and again when the
  * address, the token or the key changes. A note in the store says what was set last.
  */
-async function ensureWebhook(s: Setup): Promise<void> {
+async function ensureWebhook(s: Setup, sentry: Sentry | null): Promise<void> {
   const t = s.telegram;
   if (!t) return;
   const url = s.sc.webhookUrl;
@@ -170,6 +194,7 @@ async function ensureWebhook(s: Setup): Promise<void> {
     s.log(`telegram: the bot @${t.username} gets its messages at ${url}`);
   } catch (e) {
     if (e instanceof ConfigError) throw e;
+    sentry?.note({ kind: 'webhook', error: e });
     s.log(`telegram: could not set the webhook, tried again on the next poll: ${errText(e)}`);
   }
 }
@@ -195,7 +220,12 @@ export type NetworkResult = {
   failing?: number;
   /** Requests to the RPC in this poll: for the search and the new Delays, and for the reads of the vaults. */
   rpc?: { scan: number; vaults: number; read: number };
+  /** Polls in a row in which the search of this network failed. */
+  failed?: number;
 };
+
+/** A network is reported when its search failed in this many polls in a row. One that failed is no problem: the next one does its work. */
+const FAILED_POLLS = 3;
 
 /** The note of the last poll, or null if there is none or it cannot be read. */
 async function lastPoll(store: Store): Promise<{ at?: string; networks?: NetworkResult[] } | null> {
@@ -209,20 +239,28 @@ async function lastPoll(store: Store): Promise<{ at?: string; networks?: Network
 
 /** Vercel Cron, every minute. */
 export async function poll(env: Env, req: Request, deps: Deps = {}): Promise<Reply> {
+  // Before anything else: only Vercel Cron may start a poll.
+  const secret = env.CRON_SECRET?.trim() ?? '';
+  if (!secret || !same(req.headers.authorization ?? '', `Bearer ${secret}`)) return { status: 401, body: { error: 'unauthorized' } };
+  return reported('poll', env, deps, (r) => pollNow(env, deps, r));
+}
+
+async function pollNow(env: Env, deps: Deps, r: Reporter): Promise<Reply> {
+  const { sentry } = r;
+  const checkIn: CheckIn = r.checkIn = { ok: false, ms: 0 };
   const started = Date.now();
   const log = deps.log ?? defaultLog;
   let s: Setup;
   try {
-    // Before anything else: only Vercel Cron may start a poll.
-    const secret = env.CRON_SECRET?.trim() ?? '';
-    if (!secret || !same(req.headers.authorization ?? '', `Bearer ${secret}`)) return { status: 401, body: { error: 'unauthorized' } };
-    s = await setup(env, deps);
-    await ensureWebhook(s);
+    s = await setup(env, deps, r);
+    await ensureWebhook(s, sentry);
   } catch (e) {
+    sentry?.failed(e);
     return failure(e, log);
   }
   const deadline = started + s.sc.pollBudgetSeconds * 1000;
   const before = await lastPoll(s.store);
+  const failedBefore = (chainId: number) => before?.networks?.find((n) => n.chainId === chainId)?.failed ?? 0;
   const observedBefore = (chainId: number) => before?.networks?.find((n) => n.chainId === chainId)?.observedAt;
   const results: NetworkResult[] = await Promise.all(watchers(s).map(async ({ chainId, w }) => {
     try {
@@ -230,29 +268,50 @@ export async function poll(env: Env, req: Request, deps: Deps = {}): Promise<Rep
       const { late, overdueSeconds, queued, failing } = w.report;
       const rpc = { scan: totalCalls(w.calls.scan), vaults: totalCalls(w.calls.vaults), read: w.calls.read };
       const observedAt = new Date().toISOString();
-      return { chainId, ok, observedAt, ...(late ? { late, overdueSeconds } : {}), ...(queued ? { queued } : {}), ...(failing ? { failing } : {}), rpc };
+      const { search, failing: broken, undelivered, dropped } = w.trouble;
+      const failed = ok ? 0 : failedBefore(chainId) + 1;
+      if (failed >= FAILED_POLLS) sentry?.note({ kind: 'search', chainId, count: failed, text: search });
+      if (overdueSeconds > s.sc.healthMaxAgeSeconds) sentry?.note({ kind: 'late', chainId, count: late });
+      if (broken.length) sentry?.note({ kind: 'vaults', chainId, vaults: broken });
+      if (undelivered.length) sentry?.note({ kind: 'undelivered', chainId, vaults: undelivered });
+      if (dropped) sentry?.note({ kind: 'dropped', chainId, count: dropped });
+      return { chainId, ok, observedAt, ...(failed ? { failed } : {}), ...(late ? { late, overdueSeconds } : {}), ...(queued ? { queued } : {}), ...(failing ? { failing } : {}), rpc };
     } catch (e) {
       // The poll before this one still runs. It does this work. Until it ends, the time of the last poll that ended stays.
       if (e instanceof BusyError) {
         const observedAt = observedBefore(chainId);
-        return { chainId, ok: true, skipped: true as const, ...(observedAt ? { observedAt } : {}) };
+        const failed = failedBefore(chainId);
+        if (observedAt && Date.now() - Date.parse(observedAt) > s.sc.healthMaxAgeSeconds * 1000) sentry?.note({ kind: 'stale', chainId });
+        return { chainId, ok: true, skipped: true as const, ...(observedAt ? { observedAt } : {}), ...(failed ? { failed } : {}) };
       }
+      sentry?.note({ kind: e instanceof ConfigError ? 'config' : 'crash', chainId, error: e });
       s.log(`chain ${chainId}: ${e instanceof ConfigError ? 'configuration error: ' : 'unexpected error: '}${errText(e)}`);
       return { chainId, ok: false, error: e instanceof ConfigError ? e.message : 'unexpected' };
     }
   }));
   const body = { at: new Date().toISOString(), ms: Date.now() - started, networks: results };
-  await s.store.set('last-poll', JSON.stringify(body)).catch((e) => s.log(`could not note the poll: ${errText(e)}`));
-  return { status: results.some((r) => r.error) ? 500 : 200, body };
+  const noted = await s.store.set('last-poll', JSON.stringify(body)).then(() => true, (e) => {
+    sentry?.note({ kind: 'crash', error: e });
+    s.log(`could not note the poll: ${errText(e)}`);
+    return false;
+  });
+  checkIn.ms = body.ms;
+  checkIn.ok = noted && results.every((n) => networkHealthy(n, s.sc.healthMaxAgeSeconds));
+  return { status: results.some((n) => n.error) ? 500 : 200, body };
 }
 
 /** Telegram, with each message to the bot. */
 export async function telegramWebhook(env: Env, req: Request, deps: Deps = {}): Promise<Reply> {
+  return reported('telegram', env, deps, (r) => telegramNow(env, req, deps, r));
+}
+
+async function telegramNow(env: Env, req: Request, deps: Deps, r: Reporter): Promise<Reply> {
   const log = deps.log ?? defaultLog;
   let s: Setup;
   try {
-    s = await setup(env, deps);
+    s = await setup(env, deps, r);
   } catch (e) {
+    r.sentry?.failed(e);
     return failure(e, log);
   }
   const t = s.telegram;
@@ -272,7 +331,8 @@ export async function telegramWebhook(env: Env, req: Request, deps: Deps = {}): 
     await t.handleUpdate(update);
   } catch (e) {
     // Every message is answered one time, also when the answer failed. The person can send it again.
-    if (e instanceof ConfigError) return failure(e, s.log);
+    if (e instanceof ConfigError) { r.sentry?.failed(e); return failure(e, s.log); }
+    r.sentry?.note({ kind: 'answer', error: e });
     s.log(`telegram: could not answer a message: ${errText(e)}`);
   }
   return { status: 200, body: { ok: true } };
@@ -280,11 +340,16 @@ export async function telegramWebhook(env: Env, req: Request, deps: Deps = {}): 
 
 /** The pages of alerts by email: sign up, confirm, stop. They answer HTML. */
 export async function emailPages(env: Env, req: Request, deps: Deps = {}): Promise<Reply> {
+  return reported('email', env, deps, (r) => emailNow(env, req, deps, r));
+}
+
+async function emailNow(env: Env, req: Request, deps: Deps, r: Reporter): Promise<Reply> {
   const log = deps.log ?? defaultLog;
   let s: Setup;
   try {
-    s = await setup(env, deps);
+    s = await setup(env, deps, r);
   } catch (e) {
+    r.sentry?.failed(e);
     return failure(e, log);
   }
   const email = s.email;
@@ -293,10 +358,20 @@ export async function emailPages(env: Env, req: Request, deps: Deps = {}): Promi
     // The pages learn the networks from the watchers that have read their chain.
     await Promise.all(watchers(s).map(({ w }) => w.load()));
   } catch (e) {
+    r.sentry?.failed(e);
     return failure(e, s.log);
   }
   const page = await email.handle({ method: req.method, url: req.url ?? EMAIL_PATH, headers: req.headers, body: req.body });
   return { status: page.status, body: page.html, headers: PAGE_HEADERS };
+}
+
+// A network whose polls are skipped (its lock is held) is only as fresh as the last poll that ran to its end.
+const observedAge = (n: NetworkResult) => (n.observedAt ? Math.round((Date.now() - Date.parse(n.observedAt)) / 1000) : null);
+
+/** Read, not behind (a vault waits to be read for longer than a poll may be missing), and not stale. */
+function networkHealthy(n: NetworkResult, maxAge: number): boolean {
+  const age = observedAge(n);
+  return n.ok && !((n.overdueSeconds ?? 0) > maxAge) && age !== null && age <= maxAge;
 }
 
 /** For an uptime monitor. It says only when the last poll ran and how it went: no address, no chat. */
@@ -314,12 +389,7 @@ export async function health(env: Env, _req: Request, deps: Deps = {}): Promise<
   }
   const age = last?.at ? Math.round((Date.now() - Date.parse(last.at)) / 1000) : null;
   const fresh = age !== null && age <= sc.healthMaxAgeSeconds;
-  // A network is behind when a vault waits to be read for longer than a poll may be missing.
-  const behind = (n: NetworkResult) => (n.overdueSeconds ?? 0) > sc.healthMaxAgeSeconds;
-  // A network whose polls are skipped (its lock is held) is only as fresh as the last poll that ran to its end.
-  const observedAge = (n: NetworkResult) => (n.observedAt ? Math.round((Date.now() - Date.parse(n.observedAt)) / 1000) : null);
-  const stale = (n: NetworkResult) => { const a = observedAge(n); return a === null || a > sc.healthMaxAgeSeconds; };
-  const healthy = fresh && Array.isArray(last.networks) && last.networks.every((n: NetworkResult) => n.ok && !behind(n) && !stale(n));
+  const healthy = fresh && Array.isArray(last.networks) && last.networks.every((n: NetworkResult) => networkHealthy(n, sc.healthMaxAgeSeconds));
   const networks = Array.isArray(last?.networks)
     ? last.networks.map((n: NetworkResult) => ({
       chainId: n.chainId, ok: n.ok, observedSeconds: observedAge(n),

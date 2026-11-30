@@ -162,12 +162,23 @@ an uptime monitor ───────────▶ /api/health     503 when 
    | `HEARTBEAT_HOURS`, `FAIL_POLLS`, `LOG_CHUNK`, `MAX_SCAN_BLOCKS` | Optional, as in the CLI. |
    | `POLL_BUDGET_SECONDS` | Optional. After this time a poll reads no further Chronobox, and the next poll goes on (default 60). |
    | `HEALTH_MAX_AGE_SECONDS` | Optional. `/api/health` answers 503 when the last poll is older (default 300). |
+   | `SENTRY_DSN` | Optional. Reports to Sentry when the service does not work (see "Know when it does not work"). |
    | `REDIS_PREFIX` | Optional. Every key starts with it (default `chronobox:`). |
 
 6. Deploy to production. Within a minute the first poll runs. It tells Telegram to send the messages of the bot to `/api/telegram`, with a secret that Telegram sends back each time. The poll does that again when the address, the token or the key changes.
 7. Open `/api/health`. It says when the last poll ran and if every network could be read.
 8. Only then: in the Chronobox app, set `ALERTS_TELEGRAM` in `src/lib/chains.ts` to the username of the bot, and with email `ALERTS_EMAIL` to `<PUBLIC_URL>/api/email`, and build. With one way set, a Chronobox shows "Get told" with one button. With more, "Get told" first asks which way.
 9. Point an uptime monitor at `/api/health`. Cloudflare can do it with a Worker on a cron trigger, or any uptime service can. It is on another provider than the service, so it also notices when Vercel or its cron stops. "All quiet" tells the people who follow a Chronobox that the alerts work. The monitor tells you.
+
+### Know when it does not work
+
+With `SENTRY_DSN` (a DSN of a Sentry project), the service reports to Sentry, in production only. Without it, nothing is sent.
+
+- Each poll checks in with the monitor `chronobox-watcher-poll`, which Sentry makes at the first check-in. Three polls in a row that fail or do not come make an issue, so Sentry also notices when Vercel or its cron stops. Set an alert rule in Sentry: without one, an issue tells nobody.
+- An issue is also made for: a wrong setting, an unexpected error, a network whose search fails in three polls in a row or whose polls do not end, Chronoboxes that are read late or cannot be read in three tries, alerts that cannot be delivered in three tries or are refused, a new Delay that was given up, and a message or page that failed. The same problem is sent once an hour at most.
+- **What is sent** (`src/sentry.ts`): one of a fixed list of sentences, the chain, up to five addresses of Chronoboxes, the class and code of the error, and the commit. For a search that fails, also the text of the error of the RPC, without URLs, settings, email addresses and long numbers. Never: email addresses, chats, requests, alerts, the text of an error of Telegram, Resend or Redis.
+- It runs after the alerts are sent and the state is saved, and a request to Sentry or Redis for it ends after 3 seconds. A Sentry that is down, or a DSN that is wrong, changes nothing else.
+- Anybody can deploy a Chronobox that cannot be read. "Chronoboxes cannot be read" can be one of those: the issue names them.
 
 ### The RPC of Zodiac
 

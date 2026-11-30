@@ -9,6 +9,7 @@ export * from './guardian.ts';
 export * from './multicall.ts';
 export * from './notices.ts';
 export * from './redis.ts';
+export * from './sentry.ts';
 export * from './service.ts';
 export * from './status.ts';
 export * from './store.ts';
