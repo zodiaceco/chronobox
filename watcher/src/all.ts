@@ -12,6 +12,7 @@
 // What it knows is in the store, under "all" (the network) and under the address of each vault. Every poll and
 // every question of the bot reads it again under the lock "all", because on Vercel a cron run and the webhook
 // work at the same time, in different places.
+import * as crypto from 'node:crypto';
 import {
   MASTER_COPY, MODULE_PROXY_FACTORY, RevertError, TOPIC_DISABLED_MODULE, TOPIC_ENABLED_MODULE, TOPIC_MODULE_PROXY_CREATION, TOPIC_TRANSACTION_ADDED,
   type RpcCounts, callsByMethod, encAddr, hex, strip, toAddr, totalCalls,
@@ -43,11 +44,24 @@ export type AllState = {
   chainId?: number;
   lastBlock?: number;
   vaults: Record<string, Known>;
-  /** Delays from the factory that were not checked yet. Saved with lastBlock, so no search is done twice. */
+  /** Delays from the factory that were not checked yet. Saved with lastBlock and the handled logs, so none is lost or queued twice. */
   queue?: string[];
   /** Checks of a Delay in the queue that failed while the chain could be read. */
   tries?: Record<string, number>;
+  /** Where the searches of the last minutes ended: [block, chain time (s)]. The overlap begins at one of them. */
+  ends?: [number, number][];
+  /** The logs of the last minutes that were handled: [block, key]. The overlap finds them again. */
+  seen?: [number, string][];
 };
+
+/**
+ * Each search goes back this far (s, in the time of the chain) and asks again for logs: a node that lags behind the
+ * others of its RPC answers without a log that is there, and a reorganisation moves one. Without the overlap, the
+ * search would go on, and the first request of a Chronobox where nothing waits might not be told.
+ */
+export const OVERLAP_SECONDS = 300;
+/** The most handled logs that are kept. More is a flood: the overlap starts anew after it. */
+const MAX_SEEN = 1000;
 
 /** The most Delays that wait to be checked. More is a flood; the rest is dropped (see `scan`). */
 export const MAX_QUEUE = 1000;
@@ -323,7 +337,7 @@ export class AllWatcher {
 
   /**
    * Which known Chronoboxes queued something, and which Delays the factory made. The new Delays go into the queue,
-   * and the queue is saved with the new lastBlock before any of them is checked: a search is never done twice, also
+   * and the queue is saved with the new lastBlock and the handled logs before any of them is checked: none is queued twice, also
    * when the function is killed afterwards. Returns the vaults to look at now.
    */
   private async scan(probe: Watcher): Promise<{ chain: ChainNow; now: number; touched: Set<string> }> {
@@ -342,9 +356,35 @@ export class AllWatcher {
     const now = Number(BigInt(block.timestamp));
     const touched = new Set<string>();
     const from = s.lastBlock !== undefined ? s.lastBlock + 1 : this.cfg.startBlock ?? head + 1;
+    const seen = new Map((s.seen ?? []).map(([n, key]) => [key, n]));
+    let ends = s.ends ?? [];
     // A long way behind (the first start with START_BLOCK, or after an outage): one part per poll.
     const to = this.cfg.maxScanBlocks > 0 ? Math.min(head, from + this.cfg.maxScanBlocks - 1) : head;
     if (from <= to) {
+      // The overlap: from the end of the oldest search that is kept (OVERLAP_SECONDS ago), in what the new blocks
+      // leave of one request, so that it costs none.
+      const back = ends[0];
+      const start = Math.max(Math.min(back ? back[0] + 1 : from, from), to - this.cfg.logChunk + 1);
+      /** The logs that were not handled yet. The overlap is tried one time. If the RPC refuses, it is left out. */
+      const search = async (topics: (string | string[] | null)[], address: string | string[]): Promise<any[]> => {
+        let logs: any[] | undefined;
+        if (start < from) {
+          try {
+            logs = await rpc.call('eth_getLogs', [{ address, topics, fromBlock: hex(start), toBlock: hex(to) }]);
+          } catch (e) {
+            this.log(`the search goes on without its overlap: ${errText(e)}`);
+          }
+        }
+        logs ??= await probe.getLogs(from, to, topics, address);
+        return logs.filter((l) => {
+          // With the hash of the block: a log that a reorganisation moved is a new one.
+          const id = JSON.stringify([l.blockHash ?? l.blockNumber, l.logIndex, l.address, l.topics]);
+          const key = crypto.createHash('sha256').update(id).digest('base64').slice(0, 22);
+          if (seen.has(key)) return false;
+          seen.set(key, Number(BigInt(l.blockNumber)));
+          return true;
+        });
+      };
       const byDelay = new Map(Object.entries(s.vaults).map(([vault, k]) => [k.delay, vault]));
       // The requests of the Chronoboxes it knows, and a wallet that comes or goes without a request: wallet and
       // guardian together, or a recovery. Only their Delays can emit these logs. The Recovery Delay of a vault may
@@ -353,7 +393,7 @@ export class AllWatcher {
       for (const vault of Object.keys(s.vaults)) watched.set(predictRecoveryDelay(vault), vault);
       const all = [...watched.keys()];
       for (let i = 0; i < all.length; i += ADDRESSES_PER_QUERY) {
-        for (const l of await probe.getLogs(from, to, [[TOPIC_TRANSACTION_ADDED, TOPIC_ENABLED_MODULE, TOPIC_DISABLED_MODULE]], all.slice(i, i + ADDRESSES_PER_QUERY))) {
+        for (const l of await search([[TOPIC_TRANSACTION_ADDED, TOPIC_ENABLED_MODULE, TOPIC_DISABLED_MODULE]], all.slice(i, i + ADDRESSES_PER_QUERY))) {
           const vault = watched.get(String(l.address).toLowerCase());
           if (vault) touched.add(vault);
         }
@@ -362,7 +402,7 @@ export class AllWatcher {
       const queue = s.queue ?? [];
       const waiting = new Set(queue);
       let dropped = 0;
-      const created = await probe.getLogs(from, to, [TOPIC_MODULE_PROXY_CREATION, null, '0x' + encAddr(MASTER_COPY.delay)], MODULE_PROXY_FACTORY);
+      const created = await search([TOPIC_MODULE_PROXY_CREATION, null, '0x' + encAddr(MASTER_COPY.delay)], MODULE_PROXY_FACTORY);
       for (const l of created) {
         if (String(l.address).toLowerCase() !== MODULE_PROXY_FACTORY || toAddr(strip(l.topics[2] ?? '')) !== MASTER_COPY.delay) continue;
         const delay = toAddr(strip(l.topics[1]));
@@ -378,6 +418,14 @@ export class AllWatcher {
     }
     s.chainId = chainId;
     s.lastBlock = to;
+    // Of the ends, the newest one that is old enough is the first that is still needed. Of the logs, the ones after it.
+    ends = [...ends.filter(([n]) => n < to), [to, now]];
+    const first = ends.findLastIndex(([, at]) => at <= now - OVERLAP_SECONDS);
+    ends = ends.slice(Math.max(first, 0));
+    const kept = [...seen].filter(([, n]) => n > ends[0][0]);
+    const flood = kept.length > MAX_SEEN;
+    s.ends = flood ? [[to, now]] : ends;
+    s.seen = flood ? [] : kept.map(([key, n]) => [n, key]);
     this.announce();
     return { chain: { chainId, head, timestamp: BigInt(block.timestamp) }, now, touched };
   }

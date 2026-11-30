@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  Watcher, AllWatcher, MemoryStore, NOTICE_GAP_MS, NOTICE_MIN_FOLLOW_MS, MAX_QUEUE, MODULE_PROXY_FACTORY, MASTER_COPY, BadAnswerError, RevertError, decodeAddressArray, decodeAddresses, Telegram, batchCalls, fmtWhen, telegramStart, TELEGRAM_MAX_PER_CHAT, parseConfig, ConfigError, itemStatus, fmtTime, fmtDuration, describeTx,
+  Watcher, AllWatcher, MemoryStore, TOPIC_TRANSACTION_ADDED, NOTICE_GAP_MS, NOTICE_MIN_FOLLOW_MS, MAX_QUEUE, MODULE_PROXY_FACTORY, MASTER_COPY, BadAnswerError, RevertError, decodeAddressArray, decodeAddresses, Telegram, batchCalls, fmtWhen, telegramStart, TELEGRAM_MAX_PER_CHAT, parseConfig, ConfigError, itemStatus, fmtTime, fmtDuration, describeTx,
   encAddr, proxyCode, BURN_ADDRESS, SENTINEL, SEL, predictRecoveryDelay,
 } from '../src/index.ts';
 import type { Config } from '../src/index.ts';
@@ -846,6 +846,162 @@ test('--all reads a quiet Chronobox only when it queues something', async () => 
   chain.mine(600n);
   await w.poll();
   assert.equal(chain.calls.filter((c) => c === 'eth_call').length, 0);
+});
+
+/** --all behind an RPC that a test can change: `logs` sees each eth_getLogs, and answers it or (undefined) lets it through. */
+function behind(logsOf: (f: any) => unknown[] | Error | undefined, extra: Record<string, string> = {}) {
+  const asked: any[] = [];
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    if (m.method === 'eth_getLogs') {
+      const f = m.params[0];
+      asked.push({ factory: f.address === MODULE_PROXY_FACTORY, from: Number(BigInt(f.fromBlock)), to: Number(BigInt(f.toBlock)) });
+      const a = logsOf(f);
+      if (a instanceof Error) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32005, message: a.message } }));
+      if (a) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: a }));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { w: new AllWatcher(allConfig(extra), { log: (m) => logs.push(m), fetch: fetchFn }), asked };
+}
+
+test('--all: the first request of a quiet Chronobox, and a new one, are found when a node left out their log', async () => {
+  let lags = false;
+  const { w } = behind(() => (lags ? [] : undefined));
+  await w.poll();
+  chain.mine(60n);
+  lags = true;
+  chain.create();
+  await w.poll();
+  assert.equal(hooks().length, 0, 'the node does not have the log yet');
+  lags = false;
+  chain.mine(60n);
+  await w.poll();
+  assert.deepEqual(hooks().map((h) => h.json.event), ['watching'], 'the new Chronobox is found');
+  chain.mine(60n);
+  lags = true;
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(hooks().length, 1);
+  lags = false;
+  chain.mine(60n);
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^New request/, 'found two polls later');
+  assert.equal(hooks().length, 2);
+});
+
+test('--all: the overlap finds each log one time, and costs no request', async () => {
+  const { w, asked } = behind(() => undefined);
+  await w.poll();
+  chain.create();
+  await w.poll();
+  // A request that is cancelled: a log, and nothing waits after it.
+  chain.mine(60n);
+  const at = chain.head;
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  assert.equal(hooks().at(-1)!.json.event, 'queued');
+  chain.cancel(1);
+  await w.poll();
+  assert.equal(hooks().at(-1)!.json.event, 'cancelled');
+  for (let i = 0; i < 4; i++) {
+    chain.mine(24n);
+    asked.length = 0;
+    await w.poll();
+    assert.equal(w.calls.read, 0, 'the log in the overlap was handled: not read again');
+    assert.equal(asked.length, 2, 'one request for the Delays and one for the factory, as without an overlap');
+    assert.ok(asked.every((q) => q.from <= at), 'the overlap goes back to it');
+    assert.equal(w.state.lastBlock, chain.head);
+  }
+  // Five minutes and more, polled each minute: it is not searched again.
+  for (let i = 0; i < 8; i++) { chain.mine(60n); await w.poll(); }
+  asked.length = 0;
+  await w.poll();
+  assert.ok(asked.every((q) => q.from > at && chain.head - q.from <= 40), JSON.stringify(asked));
+  assert.deepEqual(w.state.seen, []);
+});
+
+test('--all: a Delay in the overlap is checked one time, also when it is no Chronobox', async () => {
+  const { w } = behind(() => undefined);
+  await w.poll();
+  chain.mine(12n);
+  for (let i = 0; i < 5; i++) chain.otherCreated.push({ delay: '0x' + (i + 1).toString(16).padStart(40, '0'), block: chain.head });
+  await w.poll();
+  assert.deepEqual(w.state.queue, []);
+  chain.calls.length = 0;
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(chain.calls.filter((c) => c === 'eth_getCode').length, 0);
+});
+
+test('--all: a log that comes back in another block (a reorganisation) is handled again', async () => {
+  let hash = '0xaa';
+  const log = () => [{ address: DELAY, topics: [TOPIC_TRANSACTION_ADDED], data: '0x', blockNumber: '0x' + at.toString(16), blockHash: hash, logIndex: '0x0' }];
+  let at = 0;
+  const { w } = behind((f) => (at && f.address !== MODULE_PROXY_FACTORY ? log() : undefined));
+  await w.poll();
+  chain.create();
+  await w.poll();
+  chain.mine(12n);
+  at = chain.head;
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(w.calls.read, 0);
+  hash = '0xbb';
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+});
+
+test('--all: an RPC that refuses the overlap is searched without it, and the search goes on', async () => {
+  let next = 0;
+  const { w, asked } = behind((f) => (next && (Array.isArray(f.address) || f.address === MODULE_PROXY_FACTORY) && Number(BigInt(f.fromBlock)) < next ? new Error('query returned more than 10000 results') : undefined));
+  await w.poll();
+  chain.create();
+  await w.poll();
+  for (let i = 0; i < 3; i++) {
+    next = w.state.lastBlock! + 1;
+    chain.mine(60n);
+    if (i === 2) chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+    asked.length = 0;
+    assert.equal(await w.poll(), true);
+    assert.equal(w.state.lastBlock, chain.head);
+    assert.equal(w.calls.scan.eth_getLogs, 4, 'one more try for each search, and no splitting');
+  }
+  assert.match(hooks().at(-1)!.json.title, /^New request/);
+});
+
+test('--all: the overlap never makes the search slower: small pieces, a search behind the head, an older state, a flood', async () => {
+  // Pieces of 10 blocks: the overlap takes what the new blocks leave of one piece.
+  const small = behind(() => undefined, { LOG_CHUNK: '10' });
+  await small.w.poll();
+  for (let i = 0; i < 4; i++) { chain.mine(60n); small.asked.length = 0; await small.w.poll(); assert.ok(small.asked.length <= 2 && small.asked.every((q) => q.to - q.from + 1 <= 10), JSON.stringify(small.asked)); }
+  // One block per poll: the search goes on block by block.
+  const slow = behind(() => undefined, { MAX_SCAN_BLOCKS: '1', STATE_DIR: path.join(dir, 'slow') });
+  await slow.w.poll();
+  const start = slow.w.state.lastBlock!;
+  chain.mine(120n);
+  for (let i = 1; i <= 5; i++) { await slow.w.poll(); assert.equal(slow.w.state.lastBlock, start + i); }
+  // A state from before the overlap: nothing is searched again.
+  const store = new MemoryStore();
+  await store.set('all', JSON.stringify({ version: 1, chainId: 1, lastBlock: chain.head - 5, vaults: {} }));
+  const old = new AllWatcher(allConfig(), { log: (m) => logs.push(m), store });
+  chain.logRanges = [];
+  await old.poll();
+  assert.deepEqual(chain.logRanges.map(([a]) => a), [chain.head - 4]);
+  // More logs than are kept: the overlap starts anew, the state stays small, and each Delay is still checked one time.
+  for (let i = 0; i < 2500; i++) chain.otherCreated.push({ delay: '0x' + (i + 1).toString(16).padStart(40, '0'), block: chain.head + 1 });
+  chain.mine(12n);
+  await old.poll();
+  assert.deepEqual(old.state.seen, []);
+  chain.calls.length = 0;
+  chain.mine(12n);
+  await old.poll();
+  assert.equal(chain.calls.filter((c) => c === 'eth_getCode').length, 0);
 });
 
 test('--all does not read logs of unknown contracts: an older Chronobox is found by START_BLOCK or by a Start', async () => {
