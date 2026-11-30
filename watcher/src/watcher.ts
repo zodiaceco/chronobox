@@ -1045,6 +1045,8 @@ export class Watcher {
       if (channels.every((c) => alert.done.includes(c))) {
         s.outbox = s.outbox.filter((a) => a !== alert);
         if (!this.cfg.dryRun) this.log(`sent: ${alert.title}`);
+      } else {
+        alert.tries = (alert.tries ?? 0) + 1;
       }
     }
   }

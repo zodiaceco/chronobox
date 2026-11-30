@@ -119,6 +119,18 @@ export type PollCalls = {
   read: number;
 };
 
+/** What does not work, beyond one poll that failed. */
+export type Trouble = {
+  /** Why the search of this poll failed. */
+  search?: string;
+  /** Vaults whose read failed TROUBLE_TRIES times in a row, and vaults with an alert that could not be sent as often. */
+  failing: string[];
+  undelivered: string[];
+  /** New Delays that were given up. */
+  dropped: number;
+};
+export const TROUBLE_TRIES = 3;
+
 export type PollOptions = {
   /** A time (ms since 1970). After it, the poll reads no further vault. They are read on the next poll. */
   deadline?: number;
@@ -142,6 +154,8 @@ export class AllWatcher {
   report: PollReport = { late: 0, overdueSeconds: 0, queued: 0, failing: 0 };
   /** Set by each poll. A question of the bot that reads a vault is not in it. */
   calls: PollCalls = { scan: {}, vaults: {}, read: 0 };
+  /** Set by each poll: what somebody should know who runs the service. */
+  trouble: Trouble = { failing: [], undelivered: [], dropped: 0 };
   private opts: AllOptions;
   private probe: Watcher;
   /** Shared by every read of this network, across polls: proxy code does not change. */
@@ -344,6 +358,7 @@ export class AllWatcher {
     }
     if (w.batchFailed) known.singleUntil = this.clock() + SINGLE_MS;
     const ws = w.state;
+    if (ws.outbox.some((a) => (a.tries ?? 0) >= TROUBLE_TRIES)) this.trouble.undelivered.push(vault);
     known.active = Object.keys(ws.items).length > 0 || Object.keys(ws.recoveryItems ?? {}).length > 0 ||
       ws.outbox.length > 0 || ws.failCount > 0 || ws.lastBlock === undefined;
     known.heartbeatAt = ws.lastHeartbeat;
@@ -506,6 +521,7 @@ export class AllWatcher {
           const tries = ((s.tries ??= {})[delay] ?? 0) + 1;
           if (tries >= CHECK_TRIES) {
             delete s.tries[delay];
+            this.trouble.dropped++;
             this.log(`gave up on the new Delay ${delay} after ${tries} tries: ${errText(r.reason)}`);
           } else {
             s.tries[delay] = tries;
@@ -546,6 +562,7 @@ export class AllWatcher {
     // Counted apart from the bot's questions, which use this.probe at the same time.
     const calls: PollCalls = { scan: {}, vaults: {}, read: 0 };
     this.calls = calls;
+    this.trouble = { failing: [], undelivered: [], dropped: 0 };
     const probe = new Watcher({ ...this.cfg, dryRun: true }, { fetch: this.opts.fetch, log: this.opts.log, rpcCounts: calls.scan, proxyKinds: this.proxyKinds });
     // What the search read of the chain. The reads of the vaults use it: one head for the whole poll.
     let chain: ChainNow | undefined;
@@ -558,6 +575,7 @@ export class AllWatcher {
     } catch (e) {
       if (e instanceof ConfigError) throw e;
       ok = false;
+      this.trouble.search = errText(e);
       this.log(`search for Chronoboxes failed: ${errText(e)}`);
     }
     if (s.chainId === undefined) return false;
@@ -613,6 +631,7 @@ export class AllWatcher {
     if (failing) this.log(`${failing} Chronobox${failing === 1 ? '' : 'es'} could not be read`);
     if (late) this.log(`out of time: ${late} Chronobox${late === 1 ? '' : 'es'} will be read on the next poll (the oldest waits ${this.report.overdueSeconds}s)`);
     this.report.queued = (s.queue ?? []).length;
+    this.trouble.failing = Object.entries(s.vaults).filter(([, k]) => (k.failures ?? 0) >= TROUBLE_TRIES).map(([vault]) => vault);
     this.logCalls(calls);
     await this.save();
     // Stops that the other followers were not told of yet, because one was told in the last hour.

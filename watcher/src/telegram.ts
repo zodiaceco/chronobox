@@ -125,6 +125,8 @@ export class Telegram implements Peer {
   username = '';
   /** The other ways to get alerts. They are told too when a chat stops (see notices.ts). */
   peers: Peer[] = [];
+  /** Told of what did not work, for the one who runs the service. Never a text: it could name a person. */
+  onProblem?: (kind: 'refused' | 'answer' | 'pages', e: unknown) => void;
   /** The list of chats as last read or written. A change reads the stored list again first (`edit`). */
   state: TelegramState = { chats: {}, since: {}, notices: {}, status: {} };
   private token: string;
@@ -397,6 +399,7 @@ export class Telegram implements Peer {
         } else if (e.code === 400) {
           // Telegram does not take this message, and will not take it later.
           this.log(`telegram: "${a.title}" was refused: ${e.message}`);
+          this.onProblem?.('refused', e);
           a.done.push(mark);
         } else {
           failed = e.message;
