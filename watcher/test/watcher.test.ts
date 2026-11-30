@@ -892,6 +892,131 @@ test('--all: the first request of a quiet Chronobox, and a new one, are found wh
   assert.equal(hooks().length, 2);
 });
 
+/**
+ * --all behind nodes of which some lag: `nodeOf` says which block the node of a state read has (undefined: all of them).
+ * As real nodes: for a block it does not have, "header not found". At "latest" it answers from its own head, where the
+ * Delay may not be. `headOf` is the head that the poll is told.
+ */
+function lagging(nodeOf: (call: { method: string; to: string; nth: number }) => number | undefined, headOf: () => number | undefined = () => undefined) {
+  const tags: string[] = [];
+  let nth = 0;
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    const answer = (x: object) => new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...x }));
+    if (m.method === 'eth_blockNumber' && headOf() !== undefined) return answer({ result: '0x' + headOf()!.toString(16) });
+    if (m.method === 'eth_getCode' || m.method === 'eth_call') {
+      const to = String(m.method === 'eth_call' ? m.params[0].to : m.params[0]).toLowerCase();
+      const tag = String(m.params[1]);
+      tags.push(tag);
+      const has = nodeOf({ method: m.method, to, nth: ++nth });
+      const at = tag === 'latest' ? has ?? chain.head : Number(BigInt(tag));
+      if (has !== undefined && at > has) return answer({ error: { code: -32000, message: 'header not found' } });
+      // Before its block there is no Delay, and its Safe still has its owner.
+      if (chain.created !== null && at < chain.created && (to === DELAY || to === SAFE)) return answer({ result: '0x' });
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { w: new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn }), tags, reset: () => { nth = 0; tags.length = 0; } };
+}
+
+for (const [what, only] of [['every state read', () => true], ['the code of the Delay', (c: any) => c.method === 'eth_getCode'], ['the owners of the Safe', (c: any) => c.to === SAFE]] as const) {
+  test(`--all: a new Chronobox is found when a node that lags answers ${what} of its check`, async () => {
+    let old: number | undefined;
+    const { w } = lagging((c) => (old !== undefined && only(c) ? old : undefined));
+    await w.poll();
+    old = chain.head;
+    chain.create();
+    await w.poll();
+    assert.deepEqual(w.state.vaults, {});
+    assert.deepEqual(w.state.queue, [DELAY], 'an old answer is no answer: it is checked again');
+    old = undefined;
+    chain.mine(60n);
+    await w.poll();
+    assert.deepEqual(hooks().map((h) => h.json.event), ['watching']);
+    assert.deepEqual([w.state.queue, w.state.tries, w.state.born], [[], undefined, undefined], 'nothing is left of the check');
+  });
+}
+
+test('--all: a new Chronobox is found when its check is tried again in a poll that is told an older head', async () => {
+  let old: number | undefined;
+  let head: number | undefined;
+  const { w } = lagging(() => old, () => head);
+  await w.poll();
+  const before = chain.head;
+  old = before;
+  chain.create();
+  await w.poll();
+  assert.deepEqual(w.state.queue, [DELAY]);
+  assert.deepEqual(w.state.born, { [DELAY]: chain.created });
+  // Now every node has the block, but the poll is told a head from before it.
+  old = undefined;
+  head = before;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE], 'checked at its own block, not before it');
+});
+
+test('--all: the block of a Delay is kept while it waits, also when other blocks are searched in between', async () => {
+  let old: number | undefined;
+  let head: number | undefined;
+  const { w } = lagging(() => old, () => head);
+  await w.poll();
+  const before = chain.head;
+  old = before;
+  chain.create();
+  await w.poll();
+  chain.mine(60n);
+  await w.poll();
+  assert.deepEqual(w.state.queue, [DELAY]);
+  assert.deepEqual(w.state.born, { [DELAY]: chain.created }, 'a search that found nothing keeps it');
+  old = undefined;
+  head = before;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+});
+
+test('--all: a Chronobox that was finished after its Delay was made is found: the check reads at the head', async () => {
+  let locked = Infinity;
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    // Until it is locked, the Safe has its owner.
+    if (m.method === 'eth_call' && m.params[0].to === SAFE && m.params[0].data.startsWith(SEL.getOwners) && Number(BigInt(m.params[1])) < locked) {
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: '0x' + u(32) + u(1) + encAddr(STRANGER) }));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  chain.mine(24n);
+  locked = chain.head;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+});
+
+test('--all: the check of a new Delay is one block for every read, the head of the poll, and costs no more requests', async () => {
+  const { w, tags, reset } = lagging(() => undefined);
+  await w.poll();
+  chain.withCancel();
+  fakeChronobox(chain);
+  chain.answers[`${FAKE_SAFE}:${SEL.getOwners}`] = u(32) + u(1) + encAddr(STRANGER);
+  chain.mine(12n);
+  chain.otherCreated.push({ delay: FAKE_DELAY, block: chain.head });
+  reset();
+  await w.poll();
+  assert.deepEqual(tags, Array(5).fill('0x' + chain.head.toString(16)), 'its code, avatar, owner, target, and the owners of its Safe');
+  assert.deepEqual([w.state.queue, w.state.born], [[], undefined], 'no Chronobox: it is not kept');
+});
+
+test('--all: a Delay that waits in a state from before this is checked at the head, and the blocks of the others go when they do', async () => {
+  const store = new MemoryStore();
+  chain.create();
+  await store.set('all', JSON.stringify({ version: 1, chainId: 1, lastBlock: chain.head, vaults: {}, queue: [DELAY], born: { ['0x' + 'b'.repeat(40)]: 7 } }));
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), store });
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+  assert.equal(w.state.born, undefined, 'also one that an older version left behind');
+});
+
 test('--all: the overlap finds each log one time, and costs no request', async () => {
   const { w, asked } = behind(() => undefined);
   await w.poll();
