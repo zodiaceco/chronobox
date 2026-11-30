@@ -1013,6 +1013,58 @@ for (const [what, loud] of [['a canceller', '0x' + 'e'.repeat(40)], ['the Safe',
   });
 }
 
+test('--all: a rollback to the version before the quiet check loses no alert, and neither does going forward again', async () => {
+  chain.withCancel();
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), clock: () => Number(chain.now()) * 1000 });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  assert.equal(w.state.vaults[SAFE].active, false, 'nothing waits');
+  // What that version does in a poll: it reads the active vaults, and it knows none of the newer fields.
+  const file = path.join(dir, 'all', 'all.json');
+  const change = (fn: (k: any) => void) => {
+    const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fn(st.vaults[SAFE]);
+    fs.writeFileSync(file, JSON.stringify(st));
+  };
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(w.calls.read, 0, 'this version does not read it');
+  assert.equal(w.state.vaults[SAFE].active, true, 'but the older one would');
+  // The older version read it since: this one reads it at once, whatever its own fields say.
+  change((k) => { k.lookedAt += 1; });
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+  // The older version found the first request of a vault that was idle here.
+  change((k) => { k.waiting = false; k.readNext = false; delete k.dueAt; });
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(w.calls.read, 0, 'then it is quiet again');
+});
+
+test('--all: a request that the search found is read, also when the node that answers the quiet check lags', async () => {
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    if (m.method === 'eth_getLogs' && !m.params[0].topics?.length) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: [] }));
+    return fetch(url, init);
+  }) as typeof fetch;
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn, clock: () => Number(chain.now()) * 1000 });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.enqueue(STRANGER, ONE_HALF_ETH);
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^New request: Send/);
+});
+
 // The quiet check alone: many vaults in which something waits, and an RPC that refuses the logs of some.
 const quietRun = async (n: number, refuse: (addrs: string[]) => boolean, vaultOf: (i: number) => object = () => ({})) => {
   const w = all();

@@ -27,8 +27,16 @@ import { type ChainNow, type ProxyKinds, Watcher, nextAlertAt, parseState, watch
 
 type Known = {
   delay: string;
-  /** Read it in the next poll: it is new, a log of one of its contracts came, an alert waits to be sent, or its last read failed. */
+  /**
+   * Something waits in it, it is new, its Delay logged something, an alert waits to be sent, or its last read failed.
+   * A version before readNext reads exactly the vaults that are active, so this must keep that meaning: after a
+   * rollback it would not read the others, and their alerts would not come.
+   */
   active: boolean;
+  /** Read it in the next poll, whatever the quiet check says. */
+  readNext?: boolean;
+  /** The lookedAt of the last read that this version finished. Another lookedAt: an older version read it, or a read did not end. */
+  readAt?: number;
   /** Something waits in its line or in the line of its recovery. */
   waiting?: boolean;
   /** The chain time (s) of its next alert that only time brings (nextAlertAt). The poll reads it then. */
@@ -85,6 +93,9 @@ const QUIET_MS = 10_000;
 const QUIET_TIMEOUT_MS = 5_000;
 /** How long a vault whose quiet check failed is read without one (ms). */
 const LOUD_MS = 3_600_000;
+
+/** Must the next poll read this vault? Also when an older version, which does not know the newer fields, wrote the state. */
+const mustRead = (k: Known): boolean => k.active && (!k.waiting || Boolean(k.readNext) || k.readAt !== k.lookedAt);
 
 export type AllOptions = {
   fetch?: FetchFn;
@@ -341,8 +352,10 @@ export class AllWatcher {
     }
     const ws = w.state;
     // Read again in the next poll only for what a log does not show: an alert that waits to be sent, a failed read.
-    known.active = ws.outbox.length > 0 || ws.failCount > 0 || ws.lastBlock === undefined;
+    known.readNext = ws.outbox.length > 0 || ws.failCount > 0 || ws.lastBlock === undefined;
     known.waiting = Object.keys(ws.items).length > 0 || Object.keys(ws.recoveryItems ?? {}).length > 0;
+    known.active = known.waiting || known.readNext;
+    known.readAt = known.lookedAt;
     const due = nextAlertAt(ws, BigInt(chain?.timestamp ?? now));
     if (due === undefined) delete known.dueAt;
     else known.dueAt = Number(due);
@@ -455,7 +468,7 @@ export class AllWatcher {
     let size = 0;
     for (const k of Object.values(this.state.vaults)) {
       // Not one that is read in this poll anyway, and no wide range (after an outage): reading it is cheaper.
-      if (!k.waiting || k.active || !k.watch?.length || k.watch.length > MAX_WATCHED || k.seenBlock === undefined) continue;
+      if (!k.waiting || mustRead(k) || !k.watch?.length || k.watch.length > MAX_WATCHED || k.seenBlock === undefined) continue;
       if ((k.loudUntil ?? 0) > this.clock() || k.seenBlock >= head || head - k.seenBlock > this.cfg.logChunk) continue;
       if (size + k.watch.length > ADDRESSES_PER_QUERY) {
         await check(group);
@@ -541,7 +554,7 @@ export class AllWatcher {
       now = r.now;
       chain = r.chain;
       covered = r.covered;
-      for (const vault of r.touched) s.vaults[vault].active = true;
+      for (const vault of r.touched) Object.assign(s.vaults[vault], { active: true, readNext: true });
       await this.save();
     } catch (e) {
       if (e instanceof ConfigError) throw e;
@@ -568,7 +581,7 @@ export class AllWatcher {
       // An "all quiet" message makes sense only where somebody can hear it. Email gets none, so an address is no reason.
       const heard = Boolean(this.cfg.webhookUrl || this.cfg.dryRun) || (this.opts.telegram?.subscribers(chainId, vault).length ?? 0) > 0;
       if (known.retryAt !== undefined && known.retryAt > this.clock()) return false;
-      return known.active ||
+      return mustRead(known) ||
         (heard && beat > 0 && now - (known.heartbeatAt ?? 0) >= beat) ||
         (known.dueAt !== undefined && now >= known.dueAt) ||
         // Where something waits, it is read unless it is known up to the head (checkQuiet).
