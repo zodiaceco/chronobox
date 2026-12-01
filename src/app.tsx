@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type Chain, CHAINS, chainById, chainByShort, REPO } from "./lib/chains.ts";
 import { shortAddress } from "./lib/format.ts";
-import { type Address, parseAddress, sameAddress } from "./lib/hex.ts";
+import { type Address, parseAddress } from "./lib/hex.ts";
 import { buildChanged, lastWallet, setLastAccount, setLastWallet } from "./lib/store.ts";
 import { type WalletOption, accountsOf, chainIdOf, errorText, isRejection, rpcOf, switchChain, watchWallets } from "./lib/wallet.ts";
-import { AddressText, Button, Experimental, Modal, Notice, type Session } from "./ui/common.tsx";
+import { AddressText, Button, Modal, Notice, type Session } from "./ui/common.tsx";
 import { ALERTS, AlertsPage } from "./ui/alerts.tsx";
 import { CreatePage } from "./ui/create.tsx";
 import { DevBar } from "./ui/devbar.tsx";
 import { ByZodiac, Lockup } from "./ui/logo.tsx";
-import { StartPage, vaultHref } from "./ui/start.tsx";
+import { OpenPage, StartPage } from "./ui/start.tsx";
+import { HomePage } from "./ui/home.tsx";
 import { ImprintPage, LegalPage, PrivacyPage, TermsPage } from "./ui/legal.tsx";
 import { TechnicalPage } from "./ui/technical.tsx";
 import { StatesPage } from "./ui/states.tsx";
@@ -25,6 +26,7 @@ import { VaultPage } from "./ui/vault.tsx";
 type Route =
   | { page: "start" }
   | { page: "new" }
+  | { page: "open" }
   | { page: "technical" }
   | { page: "privacy" }
   | { page: "states" }
@@ -43,6 +45,7 @@ function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, "");
   if (path === "" || path === "/" || !path.startsWith("/")) return { page: "start" };
   if (path === "/new") return { page: "new" };
+  if (path === "/open") return { page: "open" };
   if (path === "/technical") return { page: "technical" };
   if (path === "/privacy") return { page: "privacy" };
   if (path === "/terms") return { page: "terms" };
@@ -78,7 +81,6 @@ export function App() {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const detach = useRef<(() => void) | null>(null);
   const walletChip = useRef<HTMLDetailsElement>(null);
-  const prevAccount = useRef<Address | null>(null);
 
   useEffect(() => {
     const onHash = () => {
@@ -111,7 +113,6 @@ export function App() {
   const disconnect = useCallback(() => {
     detach.current?.();
     detach.current = null;
-    prevAccount.current = null;
     setSession(null);
     setLastWallet(null);
   }, []);
@@ -141,7 +142,6 @@ export function App() {
       if (!next) {
         detach.current?.();
         detach.current = null;
-        prevAccount.current = null;
         setSession(null);
       } else {
         setSession((s) => (s ? { ...s, account: next } : s));
@@ -190,21 +190,22 @@ export function App() {
     }
   };
 
-  // A live account switch inside the wallet while looking at a Chronobox goes back to the start,
-  // so the new account sees its own list. Freshly connecting on a deep link (e.g. a guardian link) stays.
   useEffect(() => {
-    if (!session) return;
-    const before = prevAccount.current;
-    prevAccount.current = session.account;
-    setLastAccount(session.account);
-    if (before && !sameAddress(before, session.account) && route.page === "vault" && !route.swap) location.hash = "#/";
+    if (session) setLastAccount(session.account);
   }, [session?.account]);
 
   const chain = useMemo(() => (session ? chainById(session.chainId) : undefined), [session?.chainId]);
 
   let body;
   if (route.page === "start") {
-    body = <StartPage session={session} chain={chain} connectOpen={connectOpen} onConnect={() => setConnectOpen(true)} />;
+    // A connected wallet sees its Chronobox, or the setup, right here. Without a wallet: the welcome.
+    body = session ? (
+      <HomePage key={`${session.account}:${session.chainId}`} session={session} chain={chain} />
+    ) : (
+      <StartPage onConnect={() => setConnectOpen(true)} />
+    );
+  } else if (route.page === "open") {
+    body = <OpenPage chainId={chain?.id} />;
   } else if (route.page === "technical") {
     body = <TechnicalPage />;
   } else if (route.page === "privacy") {
@@ -251,8 +252,9 @@ export function App() {
       <CreatePage
         session={session}
         chain={chain}
-        onDone={(c, safe) => {
-          location.hash = vaultHref(c, safe);
+        onDone={() => {
+          // The wallet's one Chronobox is its start page.
+          location.hash = "#/";
         }}
       />
     );
@@ -300,16 +302,23 @@ export function App() {
               <p class="mono">
                 <AddressText address={session.account} full />
               </p>
+              {/* Any Chronobox by its address: one watched as a guardian, one on another network, one handed over. */}
+              <a
+                class="wallet-menu-link"
+                href="#/open"
+                onClick={() => {
+                  if (walletChip.current) walletChip.current.open = false;
+                }}
+              >
+                Open a Chronobox by its address
+              </a>
               <Button small onClick={disconnect}>
                 Disconnect
               </Button>
             </div>
           </details>
-        ) : route.page === "start" ? (
-          // The landing page has its own button to connect. This corner says that the app is new.
-          <Experimental />
-        ) : route.page === "alerts" ? null : ( // The guardian's alert page needs no wallet, so it does not ask for one.
-          // The welcome screen has its own button. Everywhere else this is the way in.
+        ) : route.page === "start" || route.page === "alerts" ? null : ( // The landing page has its own button; the guardian's alert page needs no wallet.
+          // Everywhere else this is the way in.
           <Button small onClick={() => setConnectOpen(true)}>
             Connect wallet
           </Button>

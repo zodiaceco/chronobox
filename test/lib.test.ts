@@ -6,7 +6,7 @@ import { CONTRACTS, SENTINEL, ZERO } from "../src/lib/chains.ts";
 import { calendarFile } from "../src/lib/ics.ts";
 import { formatAmount, formatDuration, formatUnits, parseUnits, shortAmount } from "../src/lib/format.ts";
 import { checksum, keccak, parseAddress, utf8 } from "../src/lib/hex.ts";
-import { isForeign, addGuardianTx, councilSwapTx, swapCoverage, predictCouncil, removeGuardianTx, CANCEL_ROLE, DELAY_PROXY_CODE, ROLES_PROXY_CODE, MAX_COOLDOWN, MIN_COOLDOWN, collectCalls, groupsOf, readBalances, readManyInPieces, readQueue, queueLength, cancelAllTx, QUEUE_PAGE, type Inspection, type QueueItem, cancelTx, usdToCoin, changeDelayTx, changeWalletTx, classify, delayTxHash, inspect, itemStatus, lockTx, predictDelay, predictRecoveryDelay, predictRoles, predictSafe, verifyCancelPermission, withdrawalTx, type Rpc } from "../src/lib/chronobox.ts";
+import { chronoboxExists, chronoboxOf, isForeign, addGuardianTx, councilSwapTx, swapCoverage, predictCouncil, removeGuardianTx, CANCEL_ROLE, DELAY_PROXY_CODE, ROLES_PROXY_CODE, MAX_COOLDOWN, MIN_COOLDOWN, collectCalls, groupsOf, readBalances, readManyInPieces, readQueue, queueLength, cancelAllTx, QUEUE_PAGE, type Inspection, type QueueItem, cancelTx, usdToCoin, changeDelayTx, changeWalletTx, classify, delayTxHash, inspect, itemStatus, lockTx, predictDelay, predictRecoveryDelay, predictRoles, predictSafe, verifyCancelPermission, withdrawalTx, type Rpc } from "../src/lib/chronobox.ts";
 
 const WALLET = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 const SAFE = "0x56020d8f8a39fCbE58c27ec287eE8e9805563b71";
@@ -69,11 +69,14 @@ test("durations read well", () => {
   assert.equal(formatDuration(-5), "0 seconds");
 });
 
-test("addresses are predicted as on the fork", () => {
+test("addresses are predicted as on the fork", async () => {
   // The same values the fork test saw the real factories produce.
   assert.equal(predictSafe(WALLET, 0), SAFE);
+  assert.equal(chronoboxOf(WALLET), SAFE);
   assert.equal(predictDelay(SAFE, WEEK, WEEK), "0x4Bc1F5bDd8ac14ffEc0e91441913E428579708f7");
   assert.notEqual(predictSafe(WALLET, 1), SAFE);
+  assert.equal(await chronoboxExists(async () => "0x", WALLET), false);
+  assert.equal(await chronoboxExists(async () => "0x6000", WALLET), true);
   assert.throws(() => lockTx(WALLET, SAFE, 0n));
 });
 

@@ -317,6 +317,13 @@ export function VaultPage(props: { session: Session; chain: Chain; safe: Address
   line.current = data?.queue ?? [];
 
   useEffect(() => {
+    setSheet(null);
+    setCancelling(null);
+    setCancellingAll(false);
+    setConfirming(null);
+  }, [session.account]);
+
+  useEffect(() => {
     // It is remembered for the wallet that is its key, so it shows in that wallet's list only.
     if (data?.inspection.state !== "locked" || !data.inspection.controller) return;
     // A guardian finds it in the list of the guardian's own wallet. On the guardian's device, that is the wallet to remember.
