@@ -5,7 +5,7 @@
  */
 import type { Token } from "./chains.ts";
 import { type Address, type Hex, sameAddress } from "./hex.ts";
-import { type BlockHints, type DelayTx, type SwapRequest, type TxCache, delayTxHash, predictSafe } from "./chronobox.ts";
+import { type BlockHints, type DelayTx, type SwapRequest, type TxCache, delayTxHash } from "./chronobox.ts";
 import { parseAddress } from "./hex.ts";
 
 function load<T>(key: string, fallback: T): T {
@@ -54,26 +54,6 @@ export function rememberVault(vault: SavedVault): void {
     return save("chronobox:vaults", all);
   }
   save("chronobox:vaults", [...all, vault]);
-}
-
-/**
- * The remembered Chronoboxes of one wallet. A browser can have seen the
- * Chronoboxes of several wallets. An entry without a wallet is from an older
- * version: it counts when its address is one that this wallet creates.
- */
-export function vaultsOf(wallet: Address): SavedVault[] {
-  let mine: Address[] | null = null;
-  const seen = new Set<string>();
-  return savedVaults().filter((v) => {
-    const matches = v.wallet
-      ? sameAddress(v.wallet, wallet)
-      : (mine ??= [predictSafe(wallet, 0)]).some((safe) => sameAddress(safe, v.safe));
-    if (!matches) return false;
-    const key = `${v.chainId}:${v.safe.toLowerCase()}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 /** The account that was connected at the last visit. */

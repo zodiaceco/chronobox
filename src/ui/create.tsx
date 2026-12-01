@@ -410,6 +410,10 @@ export function CreatePage(props: { session: Session; chain: Chain | undefined; 
     let resumed = false;
     try {
       let now = await findPlan();
+      if (now.done) {
+        props.onDone(chain, now.safe);
+        return;
+      }
       setPlan(now);
       makes.current = !now.created;
       target = now.safe;
@@ -560,6 +564,10 @@ export function CreatePage(props: { session: Session; chain: Chain | undefined; 
         if (state === "locked" || state === "unverified") return finish(target, state, null, [], money.length > 0);
         try {
           const next = await findPlan();
+          if (next.done) {
+            props.onDone(chain, next.safe);
+            return;
+          }
           setPlan(next);
           // The first step did land. The page says so, and the next press goes on from there.
           if (next.created && !plan.created && !noAnswer) return setError(null);

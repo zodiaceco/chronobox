@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type Chain, CHAINS, chainById, chainByShort, REPO } from "./lib/chains.ts";
 import { shortAddress } from "./lib/format.ts";
-import { type Address, parseAddress, sameAddress } from "./lib/hex.ts";
+import { type Address, parseAddress } from "./lib/hex.ts";
 import { buildChanged, lastWallet, setLastAccount, setLastWallet } from "./lib/store.ts";
 import { type WalletOption, accountsOf, chainIdOf, errorText, isRejection, rpcOf, switchChain, watchWallets } from "./lib/wallet.ts";
-import { AddressText, Button, Experimental, Modal, Notice, type Session } from "./ui/common.tsx";
+import { AddressText, Button, Modal, Notice, type Session } from "./ui/common.tsx";
 import { ALERTS, AlertsPage } from "./ui/alerts.tsx";
 import { CreatePage } from "./ui/create.tsx";
 import { DevBar } from "./ui/devbar.tsx";
@@ -81,7 +81,6 @@ export function App() {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const detach = useRef<(() => void) | null>(null);
   const walletChip = useRef<HTMLDetailsElement>(null);
-  const prevAccount = useRef<Address | null>(null);
 
   useEffect(() => {
     const onHash = () => {
@@ -114,7 +113,6 @@ export function App() {
   const disconnect = useCallback(() => {
     detach.current?.();
     detach.current = null;
-    prevAccount.current = null;
     setSession(null);
     setLastWallet(null);
   }, []);
@@ -144,7 +142,6 @@ export function App() {
       if (!next) {
         detach.current?.();
         detach.current = null;
-        prevAccount.current = null;
         setSession(null);
       } else {
         setSession((s) => (s ? { ...s, account: next } : s));
@@ -193,14 +190,8 @@ export function App() {
     }
   };
 
-  // A live account switch inside the wallet while looking at a Chronobox goes back to the start,
-  // so the new account sees its own list. Freshly connecting on a deep link (e.g. a guardian link) stays.
   useEffect(() => {
-    if (!session) return;
-    const before = prevAccount.current;
-    prevAccount.current = session.account;
-    setLastAccount(session.account);
-    if (before && !sameAddress(before, session.account) && route.page === "vault" && !route.swap) location.hash = "#/";
+    if (session) setLastAccount(session.account);
   }, [session?.account]);
 
   const chain = useMemo(() => (session ? chainById(session.chainId) : undefined), [session?.chainId]);
@@ -211,7 +202,7 @@ export function App() {
     body = session ? (
       <HomePage key={`${session.account}:${session.chainId}`} session={session} chain={chain} />
     ) : (
-      <StartPage session={null} chain={chain} connectOpen={connectOpen} onConnect={() => setConnectOpen(true)} />
+      <StartPage onConnect={() => setConnectOpen(true)} />
     );
   } else if (route.page === "open") {
     body = <OpenPage chainId={chain?.id} />;
@@ -326,11 +317,8 @@ export function App() {
               </Button>
             </div>
           </details>
-        ) : route.page === "start" ? (
-          // The landing page has its own button to connect. This corner says that the app is new.
-          <Experimental />
-        ) : route.page === "alerts" ? null : ( // The guardian's alert page needs no wallet, so it does not ask for one.
-          // The welcome screen has its own button. Everywhere else this is the way in.
+        ) : route.page === "start" || route.page === "alerts" ? null : ( // The landing page has its own button; the guardian's alert page needs no wallet.
+          // Everywhere else this is the way in.
           <Button small onClick={() => setConnectOpen(true)}>
             Connect wallet
           </Button>

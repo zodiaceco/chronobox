@@ -26,9 +26,20 @@ import type { Address } from "../lib/hex.ts";
 import { ANVIL_ACCOUNTS, SAFE_INDEX } from "../dev-accounts.ts";
 import { assetsOf } from "./common.tsx";
 
-/** The local fork, asked directly: the dev bar must not wait for, or disturb, the test wallet. */
+/** The active local fork, asked directly: the dev bar must not wait for, or disturb, the test wallet. */
+const FORKS = ["http://127.0.0.1:8545", "http://127.0.0.1:8546"];
+function forkUrl(): string {
+  try {
+    const kept = sessionStorage.getItem("dev-wallet:fork");
+    if (kept && FORKS.includes(kept)) return kept;
+  } catch {
+    // No storage: fall back to the first fork.
+  }
+  return FORKS[0];
+}
+
 const fork: Rpc = async (method, params = []) => {
-  const res = await fetch("http://127.0.0.1:8545", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const res = await fetch(forkUrl(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   const out = (await res.json()) as { result?: unknown; error?: { message: string } };
   if (out.error) throw new Error(out.error.message);
   return out.result;
@@ -38,14 +49,14 @@ const fork: Rpc = async (method, params = []) => {
  * What an account's Chronobox is like on the fork, in a few words: none, a setup that stopped,
  * empty, or what is locked in it, and how many withdrawals wait.
  */
-async function stateOf(wallet: Address): Promise<string> {
+async function stateOf(wallet: Address, chainId: number): Promise<string> {
   const safe = chronoboxOf(wallet);
   const code = (await fork("eth_getCode", [safe, "latest"])) as string;
   if (!code || code === "0x") return "no Chronobox";
   const inspection = await inspect(fork, safe);
   if (inspection.state === "open") return "setup not finished";
   if (inspection.state === "invalid" || inspection.state === "missing") return "Chronobox, needs a look";
-  const chain = chainById(1);
+  const chain = chainById(chainId);
   const assets = chain ? assetsOf(chain).filter((a) => a.main) : [];
   const { balances } = await readBalances(fork, safe, assets);
   const held = assets.map((a, i) => ({ a, b: balances[i] ?? 0n })).filter((h) => h.b > 0n);
@@ -84,14 +95,19 @@ export function DevBar() {
   const [states, setStates] = useState<Record<string, string>>({});
   useEffect(() => {
     let stale = false;
-    for (const choice of choices) {
-      const wallet = walletOf(choice, kind);
-      if (!wallet) continue;
-      stateOf(wallet).then(
-        (text) => !stale && setStates((all) => ({ ...all, [choice]: text })),
-        () => !stale && setStates((all) => ({ ...all, [choice]: "could not read" })),
-      );
-    }
+    (fork("eth_chainId") as Promise<string>)
+      .then((hex) => Number(BigInt(hex)), () => 1)
+      .then((chainId) => {
+        if (stale) return;
+        for (const choice of choices) {
+          const wallet = walletOf(choice, kind);
+          if (!wallet) continue;
+          stateOf(wallet, chainId).then(
+            (text) => !stale && setStates((all) => ({ ...all, [choice]: text })),
+            () => !stale && setStates((all) => ({ ...all, [choice]: "could not read" })),
+          );
+        }
+      });
     return () => {
       stale = true;
     };
