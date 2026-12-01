@@ -2,7 +2,7 @@
 import * as http from 'node:http';
 import {
   BURN_ADDRESS, MASTER_COPY, MODULE_PROXY_FACTORY, SEL, SENTINEL, TOPIC_MODULE_FAILURE, TOPIC_MODULE_PROXY_CREATION, TOPIC_MODULE_SUCCESS, TOPIC_SAFE_MODULE_TRANSACTION,
-  TOPIC_TRANSACTION_ADDED, TOPIC_TX_NONCE_SET, encAddr, encUint, proxyCode,
+  TOPIC_TRANSACTION_ADDED, TOPIC_TX_NONCE_SET, encAddr, encUint, proxyCode, MULTICALL3,
 } from '../src/index.ts';
 
 // ---------------------------------------------------------------------------
@@ -38,6 +38,8 @@ export class MockChain {
   otherCreated: { delay: string; block: number }[] = [];
   /** The addresses of each eth_getLogs request. */
   logQueries: string[][] = [];
+  /** The blocks of each log query, [from, to]. */
+  logRanges: [number, number][] = [];
   /**
    * Fixed answers of eth_call, by "<to>:<selector>": hex without 0x, or "revert". For contracts that answer anything.
    * "limit": the node gives up on the call (out of gas, or its own time limit), as for a contract made to burn gas.
@@ -62,6 +64,8 @@ export class MockChain {
   maxLogRange = 100000;
   down = false;
   calls: string[] = [];
+  /** The calls inside the Multicall3 requests. */
+  inner: { to: string; data: string }[] = [];
   ts(n: number) { return T0 + 12n * BigInt(n); }
   now() { return this.ts(this.head); }
   mine(seconds: bigint) { this.head += Number(seconds / 12n) + 1; }
@@ -75,6 +79,35 @@ export class MockChain {
   }
   /** What really happened to each request that left the queue. The truth that the watcher must not contradict. */
   outcomes: Record<number, 'executed' | 'expired' | 'cancelled'> = {};
+  /** Logs of any contract: a setting that changed, a module that is no Delay. */
+  extraLogs: { address: string; block: number; topics: string[]; data: string }[] = [];
+  /** A contract logs an event, in a new block. */
+  emit(address: string, topic: string) {
+    this.mine(12n);
+    this.extraLogs.push({ address, block: this.head, topics: [topic, '0x' + u(1)], data: '0x' });
+  }
+  /** The factory makes `n` modules that are no Delay, in one new block. */
+  modules(n: number) {
+    this.mine(12n);
+    for (let i = 0; i < n; i++) this.extraLogs.push({ address: MODULE_PROXY_FACTORY, block: this.head, topics: [TOPIC_MODULE_PROXY_CREATION, '0x' + u(0xfff000 + i), '0x' + encAddr(MASTER_COPY.roles)], data: '0x' });
+  }
+  /** Every log of the chain, in its order, with its place in its block. */
+  logs(): { address: string; block: number; index: number; topics: string[]; data: string }[] {
+    const all: { address: string; block: number; topics: string[]; data: string }[] = [];
+    for (const c of [...(this.created === null ? [] : [{ delay: DELAY, block: this.created }]), ...this.otherCreated]) {
+      all.push({ address: MODULE_PROXY_FACTORY, block: c.block, topics: [TOPIC_MODULE_PROXY_CREATION, '0x' + encAddr(c.delay), '0x' + encAddr(MASTER_COPY.delay)], data: '0x' });
+    }
+    if (this.delayHasNonceEvent) for (const l of this.nonceSets) all.push({ address: DELAY, block: l.block, topics: [TOPIC_TX_NONCE_SET], data: '0x' + u(l.nonce) });
+    this.queue.forEach((q, n) => all.push({ address: DELAY, block: q.block, topics: [TOPIC_TRANSACTION_ADDED, '0x' + u(n), '0x' + 'ab'.repeat(32)], data: encAdded(q) }));
+    for (const l of this.safeLogs) all.push({ address: SAFE, ...l });
+    all.push(...this.extraLogs);
+    const next = new Map<number, number>();
+    return all.map((l, i) => ({ l, i })).sort((a, b) => a.l.block - b.l.block || a.i - b.i).map(({ l }) => {
+      const index = next.get(l.block) ?? 0;
+      next.set(l.block, index + 1);
+      return { ...l, index };
+    });
+  }
   /** What the Safe (a SafeL2 1.4.1) logs: each call of a module, and its result right after it. In chain order. */
   safeLogs: { block: number; topics: string[]; data: string }[] = [];
   private moduleCall(module: string, to: string, value: bigint, data: string, operation: number, success: boolean) {
@@ -154,63 +187,48 @@ export function handle(chain: MockChain, method: string, params: any[]): { resul
     case 'eth_chainId': return { result: '0x' + chain.chainId.toString(16) };
     case 'eth_blockNumber': return { result: '0x' + chain.head.toString(16) };
     case 'eth_getBlockByNumber': {
-      const n = Number(BigInt(params[0]));
+      if (params[0] !== 'latest' && !/^0x[0-9a-f]+$/.test(params[0])) return { error: { code: -32602, message: 'the stand-in knows no such block' } };
+      const n = params[0] === 'latest' ? chain.head : Number(BigInt(params[0]));
       if (n > chain.head) return { result: null };
-      return { result: { number: params[0], timestamp: '0x' + chain.ts(n).toString(16) } };
+      return { result: { number: '0x' + n.toString(16), timestamp: '0x' + chain.ts(n).toString(16) } };
     }
     case 'eth_getLogs': {
       const f = params[0];
       const from = Number(BigInt(f.fromBlock)), to = Number(BigInt(f.toBlock));
       if (to - from + 1 > chain.maxLogRange) return { error: { code: -32005, message: 'query returned more than 10000 results' } };
-      const out: unknown[] = [];
       // The watcher reads logs of contracts it chose only. An RPC may refuse a search over every contract, and
       // anybody can fill one.
       if (!f.address) return { error: { code: -32602, message: 'the stand-in wants an address' } };
       const addrs: string[] = [f.address].flat().map((x: string) => x.toLowerCase());
       chain.logQueries.push(addrs);
-      if (f.topics[0] === TOPIC_MODULE_PROXY_CREATION) {
-        if (!addrs.includes(MODULE_PROXY_FACTORY)) return { result: out };
-        const created = [...(chain.created === null ? [] : [{ delay: DELAY, block: chain.created }]), ...chain.otherCreated].sort((x, y) => x.block - y.block);
-        for (const c of created) {
-          if (c.block < from || c.block > to) continue;
-          if (f.topics[2] && f.topics[2] !== '0x' + encAddr(MASTER_COPY.delay)) continue;
-          out.push({
-            address: MODULE_PROXY_FACTORY, blockNumber: '0x' + c.block.toString(16),
-            topics: [TOPIC_MODULE_PROXY_CREATION, '0x' + encAddr(c.delay), '0x' + encAddr(MASTER_COPY.delay)], data: '0x',
-          });
-        }
-        return { result: out };
-      }
-      f.address = addrs.length === 1 ? addrs[0] : addrs;
-      if (f.topics[0] === TOPIC_TX_NONCE_SET && addrs.includes(DELAY)) {
-        for (const l of chain.delayHasNonceEvent ? chain.nonceSets : []) {
-          if (l.block < from || l.block > to) continue;
-          out.push({ address: DELAY, blockNumber: '0x' + l.block.toString(16), logIndex: '0x0', topics: [TOPIC_TX_NONCE_SET], data: '0x' + u(l.nonce) });
-        }
-        return { result: out };
-      }
-      if (addrs.includes(SAFE)) {
-        const wanted: string[] = [f.topics[0]].flat();
-        const index = new Map<number, number>();
-        for (const l of chain.safeLogs) {
-          const i = index.get(l.block) ?? 0;
-          index.set(l.block, i + 1);
-          if (l.block < from || l.block > to || !wanted.includes(l.topics[0])) continue;
-          out.push({ address: SAFE, blockNumber: '0x' + l.block.toString(16), logIndex: '0x' + i.toString(16), topics: l.topics, data: l.data });
-        }
-        return { result: out };
-      }
-      chain.queue.forEach((q, n) => {
-        if (!addrs.includes(DELAY)) return;
-        if (q.block < from || q.block > to) return;
-        if (![f.topics[0]].flat().includes(TOPIC_TRANSACTION_ADDED)) return;
-        const t1 = '0x' + u(n);
-        if (f.topics[1] && f.topics[1] !== t1) return;
-        out.push({ address: DELAY, blockNumber: '0x' + q.block.toString(16), topics: [TOPIC_TRANSACTION_ADDED, t1, '0x' + 'ab'.repeat(32)], data: encAdded(q) });
-      });
-      return { result: out };
+      chain.logRanges.push([from, to]);
+      // As a node: of every log, the ones of these addresses, in these blocks, with these topics.
+      const topics: (string | string[] | null)[] = f.topics ?? [];
+      return { result: chain.logs().filter((l) => addrs.includes(l.address) && l.block >= from && l.block <= to && topics.every((t, i) => t === null || [t].flat().includes(l.topics[i])))
+        .map(({ block, index, ...l }) => ({ ...l, blockNumber: '0x' + block.toString(16), logIndex: '0x' + index.toString(16) })) };
     }
     case 'eth_call': {
+      // Multicall3, as it is on chain: each call on its own, success and returned data. Not there with MOCK_NO_MULTICALL.
+      if (params[0].to.toLowerCase() === MULTICALL3) {
+        if (process.env.MOCK_NO_MULTICALL) return { result: '0x' };
+        const d: string = params[0].data.slice(10);
+        const num = (byte: number) => Number(BigInt('0x' + d.slice(byte * 2, byte * 2 + 64)));
+        const n = num(32);
+        const parts = Array.from({ length: n }, (_, i) => {
+          const at = 64 + num(64 + i * 32);
+          const from = at + num(at + 64);
+          const call = { to: '0x' + d.slice(at * 2 + 24, at * 2 + 64), data: '0x' + d.slice((from + 32) * 2, (from + 32 + num(from)) * 2) };
+          chain.inner.push(call);
+          const r: any = handle(chain, 'eth_call', [call, params[1]]);
+          if (r.error && !/revert/.test(r.error.message)) return r;
+          const out = r.error ? '' : r.result.slice(2);
+          return u(r.error ? 0 : 1) + u(64) + u(out.length / 2) + out.padEnd(Math.ceil(out.length / 64) * 64, '0');
+        });
+        const broken = parts.find((x: any) => typeof x !== 'string');
+        if (broken) return broken;
+        let at = n * 32;
+        return { result: '0x' + u(32) + u(n) + parts.map((x: string) => { const o = u(at); at += x.length / 2; return o; }).join('') + parts.join('') };
+      }
       const to = params[0].to.toLowerCase();
       const data: string = params[0].data;
       const sel = data.slice(0, 10);

@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  Watcher, AllWatcher, MemoryStore, NOTICE_GAP_MS, NOTICE_MIN_FOLLOW_MS, MAX_QUEUE, MODULE_PROXY_FACTORY, MASTER_COPY, BadAnswerError, RevertError, decodeAddressArray, decodeAddresses, Telegram, batchCalls, fmtWhen, telegramStart, TELEGRAM_MAX_PER_CHAT, parseConfig, ConfigError, itemStatus, fmtTime, fmtDuration, describeTx,
+  Watcher, AllWatcher, MemoryStore, TOPIC_TRANSACTION_ADDED, NOTICE_GAP_MS, NOTICE_MIN_FOLLOW_MS, MAX_QUEUE, MODULE_PROXY_FACTORY, MASTER_COPY, BadAnswerError, RevertError, decodeAddressArray, decodeAddresses, Telegram, batchCalls, fmtWhen, telegramStart, TELEGRAM_MAX_PER_CHAT, parseConfig, ConfigError, itemStatus, fmtTime, fmtDuration, describeTx,
   encAddr, proxyCode, BURN_ADDRESS, SENTINEL, SEL, predictRecoveryDelay,
 } from '../src/index.ts';
 import type { Config } from '../src/index.ts';
@@ -168,7 +168,7 @@ test('a read with the head of the poll does not ask for the chain again, and nev
   chain.calls.length = 0;
   const stale = new Watcher(config(), { log: (m) => logs.push(m), chain: { chainId: 1, head: last - 5, timestamp: chain.ts(last - 5) } });
   assert.equal(await stale.poll(), true);
-  assert.equal(method('eth_blockNumber'), 1);
+  assert.equal(method('eth_getBlockByNumber'), 1, 'its head, with the time, in one request');
   assert.equal(stale.state.lastBlock, chain.head, 'read at the head of now, not at the older one');
 });
 
@@ -828,9 +828,9 @@ test('--all reads a quiet Chronobox only when it queues something', async () => 
   chain.mine(600n);
   await w.poll();
   assert.equal(chain.calls.filter((c) => c === 'eth_call').length, 0);
-  // Two searches: the known Delays (for withdrawals and for a recovery), and new Delays from the factory. Never all contracts.
-  assert.equal(chain.calls.filter((c) => c === 'eth_getLogs').length, 2);
-  assert.deepEqual(chain.logQueries.slice(-2), [[DELAY, predictRecoveryDelay(SAFE)], [MODULE_PROXY_FACTORY]]);
+  // One search: new Delays from the factory, and the known Delays (for withdrawals and for a recovery). Never all contracts.
+  assert.equal(chain.calls.filter((c) => c === 'eth_getLogs').length, 1);
+  assert.deepEqual(chain.logQueries.slice(-1), [[MODULE_PROXY_FACTORY, DELAY, predictRecoveryDelay(SAFE)]]);
 
   // Something waits: the vault is read on every poll until the queue is empty again.
   chain.mine(12n);
@@ -846,6 +846,373 @@ test('--all reads a quiet Chronobox only when it queues something', async () => 
   chain.mine(600n);
   await w.poll();
   assert.equal(chain.calls.filter((c) => c === 'eth_call').length, 0);
+});
+
+/** --all behind an RPC that a test can change: `logs` sees each eth_getLogs, and answers it or (undefined) lets it through. */
+function behind(logsOf: (f: any) => unknown[] | Error | undefined, extra: Record<string, string> = {}) {
+  const asked: any[] = [];
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    if (m.method === 'eth_getLogs') {
+      const f = m.params[0];
+      asked.push({ factory: f.address === MODULE_PROXY_FACTORY, from: Number(BigInt(f.fromBlock)), to: Number(BigInt(f.toBlock)) });
+      const a = logsOf(f);
+      if (a instanceof Error) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32005, message: a.message } }));
+      if (a) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: a }));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { w: new AllWatcher(allConfig(extra), { log: (m) => logs.push(m), fetch: fetchFn }), asked };
+}
+
+test('--all: the first request of a quiet Chronobox, and a new one, are found when a node left out their log', async () => {
+  let lags = false;
+  const { w } = behind(() => (lags ? [] : undefined));
+  await w.poll();
+  chain.mine(60n);
+  lags = true;
+  chain.create();
+  await w.poll();
+  assert.equal(hooks().length, 0, 'the node does not have the log yet');
+  lags = false;
+  chain.mine(60n);
+  await w.poll();
+  assert.deepEqual(hooks().map((h) => h.json.event), ['watching'], 'the new Chronobox is found');
+  chain.mine(60n);
+  lags = true;
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.mine(60n);
+  await w.poll();
+  assert.equal(hooks().length, 1);
+  lags = false;
+  chain.mine(60n);
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^New request/, 'found two polls later');
+  assert.equal(hooks().length, 2);
+});
+
+/**
+ * --all behind nodes of which some lag: `nodeOf` says which block the node of a state read has (undefined: all of them).
+ * As real nodes: for a block it does not have, "header not found". At "latest" it answers from its own head, where the
+ * Delay may not be. `headOf` is the head that the poll is told.
+ */
+function lagging(nodeOf: (call: { method: string; to: string; nth: number }) => number | undefined, headOf: () => number | undefined = () => undefined) {
+  const tags: string[] = [];
+  let nth = 0;
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    const answer = (x: object) => new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...x }));
+    if (headOf() !== undefined && (m.method === 'eth_blockNumber' || (m.method === 'eth_getBlockByNumber' && m.params[0] === 'latest'))) {
+      const n = '0x' + headOf()!.toString(16);
+      return answer({ result: m.method === 'eth_blockNumber' ? n : { number: n, timestamp: '0x' + chain.ts(headOf()!).toString(16) } });
+    }
+    if (m.method === 'eth_getCode' || m.method === 'eth_call') {
+      const to = String(m.method === 'eth_call' ? m.params[0].to : m.params[0]).toLowerCase();
+      const tag = String(m.params[1]);
+      tags.push(tag);
+      const has = nodeOf({ method: m.method, to, nth: ++nth });
+      const at = tag === 'latest' ? has ?? chain.head : Number(BigInt(tag));
+      if (has !== undefined && at > has) return answer({ error: { code: -32000, message: 'header not found' } });
+      // Before its block there is no Delay, and its Safe still has its owner.
+      if (chain.created !== null && at < chain.created && (to === DELAY || to === SAFE)) return answer({ result: '0x' });
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { w: new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn }), tags, reset: () => { nth = 0; tags.length = 0; } };
+}
+
+for (const [what, only] of [['every state read', () => true], ['the code of the Delay', (c: any) => c.method === 'eth_getCode'], ['the owners of the Safe', (c: any) => c.to === SAFE]] as const) {
+  test(`--all: a new Chronobox is found when a node that lags answers ${what} of its check`, async () => {
+    let old: number | undefined;
+    const { w } = lagging((c) => (old !== undefined && only(c) ? old : undefined));
+    await w.poll();
+    old = chain.head;
+    chain.create();
+    await w.poll();
+    assert.deepEqual(w.state.vaults, {});
+    assert.deepEqual(w.state.queue, [DELAY], 'an old answer is no answer: it is checked again');
+    old = undefined;
+    chain.mine(60n);
+    await w.poll();
+    assert.deepEqual(hooks().map((h) => h.json.event), ['watching']);
+    assert.deepEqual([w.state.queue, w.state.tries, w.state.born], [[], undefined, undefined], 'nothing is left of the check');
+  });
+}
+
+test('--all: a new Chronobox is found when its check is tried again in a poll that is told an older head', async () => {
+  let old: number | undefined;
+  let head: number | undefined;
+  const { w } = lagging(() => old, () => head);
+  await w.poll();
+  const before = chain.head;
+  old = before;
+  chain.create();
+  await w.poll();
+  assert.deepEqual(w.state.queue, [DELAY]);
+  assert.deepEqual(w.state.born, { [DELAY]: chain.created });
+  // Now every node has the block, but the poll is told a head from before it.
+  old = undefined;
+  head = before;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE], 'checked at its own block, not before it');
+});
+
+test('--all: the block of a Delay is kept while it waits, also when other blocks are searched in between', async () => {
+  let old: number | undefined;
+  let head: number | undefined;
+  const { w } = lagging(() => old, () => head);
+  await w.poll();
+  const before = chain.head;
+  old = before;
+  chain.create();
+  await w.poll();
+  chain.mine(60n);
+  await w.poll();
+  assert.deepEqual(w.state.queue, [DELAY]);
+  assert.deepEqual(w.state.born, { [DELAY]: chain.created }, 'a search that found nothing keeps it');
+  old = undefined;
+  head = before;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+});
+
+test('--all: a Chronobox that was finished after its Delay was made is found: the check reads at the head', async () => {
+  let locked = Infinity;
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    // Until it is locked, the Safe has its owner.
+    if (m.method === 'eth_call' && m.params[0].to === SAFE && m.params[0].data.startsWith(SEL.getOwners) && Number(BigInt(m.params[1])) < locked) {
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: '0x' + u(32) + u(1) + encAddr(STRANGER) }));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  chain.mine(24n);
+  locked = chain.head;
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+});
+
+test('--all: the check of a new Delay is one block for every read, the head of the poll, and costs no more requests', async () => {
+  const { w, tags, reset } = lagging(() => undefined);
+  await w.poll();
+  chain.withCancel();
+  fakeChronobox(chain);
+  chain.answers[`${FAKE_SAFE}:${SEL.getOwners}`] = u(32) + u(1) + encAddr(STRANGER);
+  chain.mine(12n);
+  chain.otherCreated.push({ delay: FAKE_DELAY, block: chain.head });
+  reset();
+  await w.poll();
+  assert.deepEqual(tags, Array(5).fill('0x' + chain.head.toString(16)), 'its code, avatar, owner, target, and the owners of its Safe');
+  assert.deepEqual([w.state.queue, w.state.born], [[], undefined], 'no Chronobox: it is not kept');
+});
+
+test('--all: a Delay that waits in a state from before this is checked at the head, and the blocks of the others go when they do', async () => {
+  const store = new MemoryStore();
+  chain.create();
+  await store.set('all', JSON.stringify({ version: 1, chainId: 1, lastBlock: chain.head, vaults: {}, queue: [DELAY], born: { ['0x' + 'b'.repeat(40)]: 7 } }));
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), store });
+  await w.poll();
+  assert.ok(w.state.vaults[SAFE]);
+  assert.equal(w.state.born, undefined, 'also one that an older version left behind');
+});
+
+/** An RPC whose nodes are not level: each request for a block by its number, and each search, can be at one that lags. */
+function uneven() {
+  const st = { old: undefined as number | undefined, head: undefined as ((real: any) => any) | undefined, asked: [] as string[] };
+  const fetchFn = (async (url: any, init: any) => {
+    const m = JSON.parse(String(init?.body ?? '{}'));
+    const answer = (result: unknown) => new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+    if (m.method?.startsWith('eth_getBlock') || m.method === 'eth_blockNumber') st.asked.push(m.method === 'eth_blockNumber' ? m.method : String(m.params[0]));
+    if (m.method === 'eth_getBlockByNumber') {
+      if (m.params[0] === 'latest' && st.head) return answer(st.head((await (await fetch(url, init)).json() as any).result));
+      if (m.params[0] !== 'latest' && st.old !== undefined && Number(BigInt(m.params[0])) > st.old) return answer(null);
+    }
+    // A node that does not have the blocks yet answers without their logs.
+    if (m.method === 'eth_getLogs' && st.old !== undefined) {
+      const j: any = await (await fetch(url, init)).json();
+      return answer(j.result.filter((l: any) => Number(BigInt(l.blockNumber)) <= st.old!));
+    }
+    return fetch(url, init);
+  }) as typeof fetch;
+  return { st, fetchFn };
+}
+
+test('--all: a poll does not fail when the node after the one that told the head does not have that block yet', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  st.old = chain.head;
+  chain.mine(12n);
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  st.asked.length = 0;
+  assert.equal(await w.poll(), true);
+  assert.equal(w.state.lastBlock, chain.head);
+  assert.deepEqual(st.asked, ['latest'], 'the head and its time, in one request');
+  assert.equal(hooks().length, 1, 'the search was at the node that lags');
+  // The poll went on, so it is the overlap that finds the request.
+  st.old = undefined;
+  chain.mine(12n);
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^New request/);
+});
+
+test('a read that finds its own head takes it and its time from one request', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new Watcher(config(), { log: (m) => logs.push(m), fetch: fetchFn });
+  st.old = chain.head - 1;
+  assert.equal(await w.poll(), true);
+  assert.deepEqual(st.asked, ['latest']);
+  assert.equal(w.state.lastBlock, chain.head);
+});
+
+test('a read does not ask again for the time of its head, also when something was carried out in that block', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new Watcher(config(), { log: (m) => logs.push(m), fetch: fetchFn });
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  chain.mine(2n * DAY);
+  chain.execute();
+  st.asked.length = 0;
+  await w.poll();
+  assert.match(hooks().at(-1)!.json.title, /^Done/);
+  assert.deepEqual(st.asked, ['latest']);
+});
+
+test('a head that is no block fails the poll, and nothing is kept of it', async () => {
+  const { st, fetchFn } = uneven();
+  const w = new AllWatcher(allConfig(), { log: (m) => logs.push(m), fetch: fetchFn });
+  await w.poll();
+  chain.create();
+  await w.poll();
+  const before = structuredClone([w.state.lastBlock, w.state.ends, w.state.seen]);
+  for (const bad of [() => null, () => ({}), () => 'latest', (b: any) => ({ ...b, number: null }), (b: any) => ({ ...b, number: '' }), (b: any) => ({ ...b, number: '0x' }), (b: any) => ({ ...b, number: 'latest' }), (b: any) => ({ ...b, number: 12 }),
+    (b: any) => ({ ...b, number: '0x' + 'f'.repeat(64) }), (b: any) => ({ number: b.number }), (b: any) => ({ ...b, timestamp: '' }), (b: any) => ({ ...b, timestamp: '0x' })]) {
+    st.head = bad;
+    chain.mine(12n);
+    assert.equal(await w.poll(), false, String(bad));
+    assert.deepEqual([w.state.lastBlock, w.state.ends, w.state.seen], before);
+  }
+  st.head = undefined;
+  assert.equal(await w.poll(), true);
+  assert.equal(w.state.lastBlock, chain.head);
+});
+
+test('--all: the overlap finds each log one time, and costs no request', async () => {
+  const { w, asked } = behind(() => undefined);
+  await w.poll();
+  chain.create();
+  await w.poll();
+  // A request that is cancelled: a log, and nothing waits after it.
+  chain.mine(60n);
+  const at = chain.head;
+  chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+  await w.poll();
+  assert.equal(hooks().at(-1)!.json.event, 'queued');
+  chain.cancel(1);
+  await w.poll();
+  assert.equal(hooks().at(-1)!.json.event, 'cancelled');
+  for (let i = 0; i < 4; i++) {
+    chain.mine(24n);
+    asked.length = 0;
+    await w.poll();
+    assert.equal(w.calls.read, 0, 'the log in the overlap was handled: not read again');
+    assert.equal(asked.length, 1, 'one request for the Delays and the factory, as without an overlap');
+    assert.ok(asked.every((q) => q.from <= at), 'the overlap goes back to it');
+    assert.equal(w.state.lastBlock, chain.head);
+  }
+  // Five minutes and more, polled each minute: it is not searched again.
+  for (let i = 0; i < 8; i++) { chain.mine(60n); await w.poll(); }
+  asked.length = 0;
+  await w.poll();
+  assert.ok(asked.every((q) => q.from > at && chain.head - q.from <= 40), JSON.stringify(asked));
+  assert.deepEqual(w.state.seen, []);
+});
+
+test('--all: a Delay in the overlap is checked one time, also when it is no Chronobox', async () => {
+  const { w } = behind(() => undefined);
+  await w.poll();
+  chain.mine(12n);
+  for (let i = 0; i < 5; i++) chain.otherCreated.push({ delay: '0x' + (i + 1).toString(16).padStart(40, '0'), block: chain.head });
+  await w.poll();
+  assert.deepEqual(w.state.queue, []);
+  chain.calls.length = 0;
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(chain.calls.filter((c) => c === 'eth_getCode').length, 0);
+});
+
+test('--all: a log that comes back in another block (a reorganisation) is handled again', async () => {
+  let hash = '0xaa';
+  const log = () => [{ address: DELAY, topics: [TOPIC_TRANSACTION_ADDED], data: '0x', blockNumber: '0x' + at.toString(16), blockHash: hash, logIndex: '0x0' }];
+  let at = 0;
+  const { w } = behind((f) => (at && f.address !== MODULE_PROXY_FACTORY ? log() : undefined));
+  await w.poll();
+  chain.create();
+  await w.poll();
+  chain.mine(12n);
+  at = chain.head;
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(w.calls.read, 0);
+  hash = '0xbb';
+  chain.mine(12n);
+  await w.poll();
+  assert.equal(w.calls.read, 1);
+});
+
+test('--all: an RPC that refuses the overlap is searched without it, and the search goes on', async () => {
+  let next = 0;
+  const { w, asked } = behind((f) => (next && (Array.isArray(f.address) || f.address === MODULE_PROXY_FACTORY) && Number(BigInt(f.fromBlock)) < next ? new Error('query returned more than 10000 results') : undefined));
+  await w.poll();
+  chain.create();
+  await w.poll();
+  for (let i = 0; i < 3; i++) {
+    next = w.state.lastBlock! + 1;
+    chain.mine(60n);
+    if (i === 2) chain.enqueue(OWNER_WALLET, ONE_HALF_ETH);
+    asked.length = 0;
+    assert.equal(await w.poll(), true);
+    assert.equal(w.state.lastBlock, chain.head);
+    assert.equal(w.calls.scan.eth_getLogs, 5, 'one try in one request, one more for each of the two, and no splitting');
+  }
+  assert.match(hooks().at(-1)!.json.title, /^New request/);
+});
+
+test('--all: the overlap never makes the search slower: small pieces, a search behind the head, an older state, a flood', async () => {
+  // Pieces of 10 blocks: the overlap takes what the new blocks leave of one piece.
+  const small = behind(() => undefined, { LOG_CHUNK: '10' });
+  await small.w.poll();
+  for (let i = 0; i < 4; i++) { chain.mine(60n); small.asked.length = 0; await small.w.poll(); assert.ok(small.asked.length <= 2 && small.asked.every((q) => q.to - q.from + 1 <= 10), JSON.stringify(small.asked)); }
+  // One block per poll: the search goes on block by block.
+  const slow = behind(() => undefined, { MAX_SCAN_BLOCKS: '1', STATE_DIR: path.join(dir, 'slow') });
+  await slow.w.poll();
+  const start = slow.w.state.lastBlock!;
+  chain.mine(120n);
+  for (let i = 1; i <= 5; i++) { await slow.w.poll(); assert.equal(slow.w.state.lastBlock, start + i); }
+  // A state from before the overlap: nothing is searched again.
+  const store = new MemoryStore();
+  await store.set('all', JSON.stringify({ version: 1, chainId: 1, lastBlock: chain.head - 5, vaults: {} }));
+  const old = new AllWatcher(allConfig(), { log: (m) => logs.push(m), store });
+  chain.logRanges = [];
+  await old.poll();
+  assert.deepEqual(chain.logRanges.map(([a]) => a), [chain.head - 4]);
+  // More logs than are kept: the overlap starts anew, the state stays small, and each Delay is still checked one time.
+  for (let i = 0; i < 2500; i++) chain.otherCreated.push({ delay: '0x' + (i + 1).toString(16).padStart(40, '0'), block: chain.head + 1 });
+  chain.mine(12n);
+  await old.poll();
+  assert.deepEqual(old.state.seen, []);
+  chain.calls.length = 0;
+  chain.mine(12n);
+  await old.poll();
+  assert.equal(chain.calls.filter((c) => c === 'eth_getCode').length, 0);
 });
 
 test('--all does not read logs of unknown contracts: an older Chronobox is found by START_BLOCK or by a Start', async () => {

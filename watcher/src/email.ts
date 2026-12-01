@@ -138,6 +138,8 @@ export class Email implements Peer {
   state: EmailState = { entries: [], pending: [], notices: {} };
   /** The other ways to get alerts. They are told too when an address stops. */
   peers: Peer[] = [];
+  /** Told of what did not work, for the one who runs the service. Never a text: it could name a person. */
+  onProblem?: (kind: 'refused' | 'answer' | 'pages', e: unknown) => void;
   private secret: string;
   private key: Buffer;
   private deliveryKey: Buffer;
@@ -345,6 +347,7 @@ export class Email implements Peer {
         if (err instanceof ResendError && (err.code === 400 || err.code === 422)) {
           // Resend does not take this email, and will not take it later.
           this.log(`email: "${a.title}" was refused: ${err.message}`);
+          this.onProblem?.('refused', err);
           a.done.push(done);
         } else {
           failed = errText(err);
@@ -459,6 +462,7 @@ export class Email implements Peer {
         s.pending = s.pending.filter((p) => p.token !== entry.token);
         return s.pending.length !== before;
       });
+      this.onProblem?.('pages', e);
       this.log(`email: could not send a confirmation: ${errText(e)}`);
       return pages.notSent();
     }
@@ -581,6 +585,7 @@ export class Email implements Peer {
       if (!route) return pages.nothingHere(405);
       return await route({ field, form, visitor: visitorOf(req) });
     } catch (e) {
+      this.onProblem?.('pages', e);
       this.log(`email: a request failed: ${e instanceof ConfigError ? 'configuration error: ' : ''}${errText(e)}`);
       return pages.broken();
     }

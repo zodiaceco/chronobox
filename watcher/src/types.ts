@@ -73,6 +73,8 @@ export type Alert = {
   nonce?: number;
   at: number;
   done: string[];
+  /** How often it could not be sent everywhere. */
+  tries?: number;
 };
 
 export type State = {

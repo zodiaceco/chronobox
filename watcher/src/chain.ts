@@ -255,7 +255,7 @@ export class Rpc {
     this.timeoutMs = timeoutMs;
     this.counts = counts;
   }
-  async call(method: string, params: unknown[] = []): Promise<any> {
+  async call(method: string, params: unknown[] = [], timeoutMs = this.timeoutMs): Promise<any> {
     let lastErr = 'no RPC configured';
     for (let i = 0; i < this.urls.length; i++) {
       const k = (this.idx + i) % this.urls.length;
@@ -265,7 +265,7 @@ export class Rpc {
           method: 'POST',
           headers: { 'content-type': 'application/json', ...rpcAuthHeaders(this.auth, this.urls[k]) },
           body: JSON.stringify({ jsonrpc: '2.0', id: ++this.id, method, params }),
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const j: any = await res.json();
@@ -284,4 +284,15 @@ export class Rpc {
     }
     throw new Error(`all RPC endpoints failed (${method}); last: ${lastErr}`);
   }
+}
+
+/**
+ * The head block and its time, from one request. Asked for in two, the second can go to a node that lags behind the one
+ * that told the number, and it has no such block.
+ */
+export async function readHead(rpc: Rpc): Promise<{ head: number; timestamp: bigint }> {
+  const b = await rpc.call('eth_getBlockByNumber', ['latest', false]);
+  const isNumber = (x: unknown): x is string => typeof x === 'string' && /^0x[0-9a-f]{1,13}$/i.test(x);
+  if (!isNumber(b?.number) || !isNumber(b?.timestamp)) throw new Error('the head block is not a block');
+  return { head: Number(b.number), timestamp: BigInt(b.timestamp) };
 }
