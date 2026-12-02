@@ -135,6 +135,19 @@ export const ROLES_DOCS = "https://docs.zodiac.eco/developers/roles";
 export const ALERTS_GUIDE: string | null = `${REPO}/tree/main/watcher#run-it-yourself`;
 
 /**
+ * The quick-note feedback page, served by the watcher project (/api/feedback).
+ * It needs no account and no email address, forwards the note to the team, and
+ * keeps no copy. Null hides this option in the Feedback sheet.
+ */
+export const FEEDBACK_NOTE: string | null = "https://watcher.chrono.box/api/feedback";
+
+/** Public issues on GitHub, for bugs and ideas. Null hides this option in the Feedback sheet. */
+export const FEEDBACK_GITHUB: string | null = `${REPO}/issues`;
+
+/** Direct email address for feedback. Null hides this option in the Feedback sheet. */
+export const FEEDBACK_EMAIL: string | null = "chronobox@zodiac.eco";
+
+/**
  * The suggested contribution in US dollars, by how much money is in play:
  * what goes into the Chronobox during the setup, or what the wallet holds
  * when nothing goes in yet. Each entry is [from this many dollars, suggest

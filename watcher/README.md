@@ -125,6 +125,7 @@ The service is a second Vercel project, made from the same repository. The websi
 Vercel Cron, every minute ──▶ /api/poll       reads every network, sends the alerts (Telegram, Resend, webhook)
 Telegram, each message ──────▶ /api/telegram   answers /start, /stop, /list, /privacy
 a person, in a browser ──────▶ /api/email      sign up for email, confirm, stop
+a person, in a browser ──────▶ /api/feedback   quick-note feedback form (forwarded by email, nothing stored)
 an uptime monitor ───────────▶ /api/health     503 when the polls stopped
                                     │
                               Upstash Redis: what the watcher knows, the sealed lists of chats and of addresses, the locks
@@ -152,6 +153,7 @@ an uptime monitor ───────────▶ /api/health     503 when 
    | `ALERTS_KEY` | The first secret from step 2. It encrypts the lists of chats and of email addresses. `TELEGRAM_KEY` is its older name, and still works. |
    | `RESEND_KEY` | Optional. With it, alerts by email: see "Alerts by email" below. |
    | `EMAIL_FROM` | With `RESEND_KEY`. The sender, for example `Chronobox alerts <alerts@example.org>`, on a domain that Resend has verified. |
+   | `FEEDBACK_TO` | Optional. Where quick notes from `/api/feedback` go by email (for example `chronobox@zodiac.eco`). Uses `RESEND_KEY`, `EMAIL_FROM`, `ALERTS_KEY` and Redis. Without it, `/api/feedback` answers 404. |
    | `CRON_SECRET` | The second secret. Vercel Cron sends it with each call, and `/api/poll` refuses a call without it. |
    | `RPC_SERVICE_KEY` | Optional. The service key of chronobox for the internal RPC of Zodiac (see below). |
    | `RPC_SERVICE_HOST` | Optional. Where the key goes (default `rpc.zodiac.eco`). |

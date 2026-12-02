@@ -39,19 +39,20 @@ type FrameProps = {
   /** The line that mail programs show next to the subject. */
   preview: string;
   title: string;
+  mark?: string;
   children: ReactNode;
   /** Under the line: which Chronobox, and the link that stops the alerts. */
   foot?: { box: string; stop: string };
 };
 
-function Frame({ preview, title, children, foot }: FrameProps) {
+function Frame({ preview, title, mark = 'CHRONOBOX ALERTS', children, foot }: FrameProps) {
   return (
     <Html lang="en">
       <Head />
       <Preview>{preview}</Preview>
       <Body style={styles.body}>
         <Container style={styles.card}>
-          <Text style={styles.mark}>CHRONOBOX ALERTS</Text>
+          <Text style={styles.mark}>{mark}</Text>
           <Heading as="h1" style={styles.title}>{title}</Heading>
           {children}
           {foot ? (
@@ -100,6 +101,18 @@ export function alertHtml(o: { title: string; message: string; box: string; stop
           <Button href={o.open} style={styles.button}>Open the Chronobox</Button>
         </Section>
       ) : null}
+    </Frame>,
+    { pretty: false },
+  );
+}
+
+/** A quick feedback note forwarded to the Chronobox team. */
+export function feedbackHtml(o: { note: string }): Promise<string> {
+  return render(
+    <Frame preview={o.note.split('\n')[0].slice(0, 140)} title="Quick note" mark="CHRONOBOX FEEDBACK">
+      <Paragraphs text={o.note} />
+      <Hr style={styles.hr} />
+      <Text style={styles.foot}>Sent from the Chronobox quick-note page. No account or sender details were collected.</Text>
     </Frame>,
     { pretty: false },
   );
