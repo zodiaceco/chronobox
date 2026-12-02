@@ -18,8 +18,8 @@ export { FEEDBACK_PATH, PAGE_HEADERS };
 
 /** Longest note accepted. */
 export const FEEDBACK_MAX_CHARS = 4000;
-/** Enough for a URL-encoded note of FEEDBACK_MAX_CHARS characters. */
-const MAX_FORM = 16_384;
+/** Enough for a URL-encoded note of FEEDBACK_MAX_CHARS characters in any script: one character can take 9 (%XX%XX%XX). */
+const MAX_FORM = 40_000;
 export const FEEDBACK_PER_VISITOR_HOUR = 5;
 export const FEEDBACK_PER_HOUR = 60;
 const VISITOR_LABEL = 'chronobox-feedback-visitor';

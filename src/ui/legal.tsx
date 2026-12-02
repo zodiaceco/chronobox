@@ -251,7 +251,7 @@ export function PrivacyPage() {
         <p>
           If you use the quick-note feedback page, it runs on the same service as the alerts, not inside this app. It asks for no
           account and no email address. It forwards your note to us by email through Resend Inc., USA, and keeps no copy of your note.
-          To stop the page from being misused, it counts a keyed hash of your IP address — not the address itself — for one hour. Do
+          To stop the page from being misused, it counts a keyed hash of your IP address, not the address itself, for one hour. Do
           not write personal data or your Chronobox address in a note if you want to stay anonymous.
         </p>
         <p class="tech-note">Legal basis: Art. 6(1)(b) and (f) GDPR.</p>

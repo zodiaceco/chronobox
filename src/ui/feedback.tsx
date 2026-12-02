@@ -50,7 +50,7 @@ export function FeedbackSheet(props: { onClose: () => void }) {
         {FEEDBACK_NOTE ? (
           <LinkRow
             title="Leave a quick note"
-            text="Full privacy. No account or email needed."
+            text="No account or email needed."
             href={FEEDBACK_NOTE}
             external
           />

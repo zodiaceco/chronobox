@@ -121,7 +121,7 @@ test('POST /api/feedback validates empty, too-long, oversized, wrong path, and w
   assert.match(tooManyChars.html, new RegExp(over));
   assert.equal(sent.length, 0);
 
-  const huge = await fb.handle({ method: 'POST', url: FEEDBACK_PATH, headers: {}, body: 'note=' + 'a'.repeat(20_000) });
+  const huge = await fb.handle({ method: 'POST', url: FEEDBACK_PATH, headers: {}, body: 'note=' + 'a'.repeat(50_000) });
   assert.equal(huge.status, 413);
 
   const wrongPath = await fb.handle({ method: 'GET', url: '/api/other', headers: {}, body: '' });
@@ -129,6 +129,16 @@ test('POST /api/feedback validates empty, too-long, oversized, wrong path, and w
 
   const wrongMethod = await fb.handle({ method: 'PUT', url: FEEDBACK_PATH, headers: {}, body: '' });
   assert.equal(wrongMethod.status, 405);
+});
+
+test('POST /api/feedback accepts a note of the full length in a script that is not Latin', async () => {
+  const { fb, sent } = harness();
+  // One of these characters is 9 characters in the form (%E6%B0%B4): the longest a character can get.
+  const note = '水'.repeat(FEEDBACK_MAX_CHARS);
+  const page = await fb.handle({ method: 'POST', url: FEEDBACK_PATH, headers: {}, body: new URLSearchParams({ note }).toString() });
+  assert.equal(page.status, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, note);
 });
 
 test('POST /api/feedback rate-limits per visitor and globally', async () => {
