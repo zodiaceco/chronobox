@@ -8,7 +8,7 @@ import { DELAY_DOCS, ROLES_DOCS } from "../lib/chains.ts";
  * commit.
  */
 
-const UPDATED = "30 November 2026";
+const UPDATED = "2 December 2026";
 
 function Ext(props: { href: string; children: ComponentChildren }) {
   return (
@@ -247,6 +247,12 @@ export function PrivacyPage() {
         <p>
           If you send us an email, we use your email address and your message to answer you. We delete them when we no longer need
           them, unless the law tells us to keep them.
+        </p>
+        <p>
+          If you use the quick-note feedback page, it runs on the same service as the alerts, not inside this app. It asks for no
+          account and no email address. It forwards your note to us by email through Resend Inc., USA, and keeps no copy of your note.
+          To stop the page from being misused, it counts a keyed hash of your IP address — not the address itself — for one hour. Do
+          not write personal data or your Chronobox address in a note if you want to stay anonymous.
         </p>
         <p class="tech-note">Legal basis: Art. 6(1)(b) and (f) GDPR.</p>
       </Block>

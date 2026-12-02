@@ -25,10 +25,11 @@ const KINDS = {
   webhook: ['error', 'The webhook of the Telegram bot cannot be set.'],
   answer: ['warning', 'A message to the Telegram bot could not be answered.'],
   pages: ['warning', 'A page of the alerts by email failed, or its email could not be sent.'],
+  feedback: ['warning', 'A feedback note could not be sent.'],
 } as const;
 type ProblemKind = keyof typeof KINDS;
 /** Which function it was in. Anybody can call the pages: what fails there must not hide what fails in a poll. */
-export type Where = 'poll' | 'telegram' | 'email';
+export type Where = 'poll' | 'telegram' | 'email' | 'feedback';
 export type Problem = { kind: ProblemKind; chainId?: number; vaults?: string[]; count?: number; error?: unknown; text?: string };
 
 /** The same problem is reported at most once in this time (s). */

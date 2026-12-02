@@ -5,6 +5,7 @@
 //             and makes sure that Telegram sends new messages to the webhook.
 //   telegram  Telegram calls it with each message that somebody sends to the bot.
 //   email     The pages where a person signs up for alerts by email, confirms, and stops (email.ts).
+//   feedback  The quick-note feedback page (/api/feedback, feedback.ts).
 //   health    When the last poll ran. For an uptime monitor: it answers 503 when the polls stopped.
 //
 // State in Upstash Redis. A poll and a question of the bot can run at the same time, in different
@@ -19,6 +20,7 @@ import { Sentry, type Where } from './sentry.ts';
 import { type Config, parseConfig } from './config.ts';
 import { DEFAULT_POLL_BUDGET_SECONDS, LOCK_TTL_MS } from './limits.ts';
 import { EMAIL_PATH, Email, PAGE_HEADERS } from './email.ts';
+import { FEEDBACK_PATH, Feedback } from './feedback.ts';
 import { RedisStore } from './redis.ts';
 import { BusyError, type Store } from './store.ts';
 import { Telegram } from './telegram.ts';
@@ -362,6 +364,39 @@ async function emailNow(env: Env, req: Request, deps: Deps, r: Reporter): Promis
     return failure(e, s.log);
   }
   const page = await email.handle({ method: req.method, url: req.url ?? EMAIL_PATH, headers: req.headers, body: req.body });
+  return { status: page.status, body: page.html, headers: PAGE_HEADERS };
+}
+
+/** The quick-note feedback page. Needs no chain RPCs or vault state; stores nothing. */
+export async function feedbackPages(env: Env, req: Request, deps: Deps = {}): Promise<Reply> {
+  return reported('feedback', env, deps, (r) => feedbackNow(env, req, deps, r));
+}
+
+async function feedbackNow(env: Env, req: Request, deps: Deps, r: Reporter): Promise<Reply> {
+  const str = (k: string) => { const v = env[k]?.trim(); return v ? v : undefined; };
+  const to = str('FEEDBACK_TO');
+  if (!to) return { status: 404, body: { error: 'no feedback' } };
+
+  const url = str('UPSTASH_REDIS_REST_URL') ?? str('KV_REST_API_URL');
+  const token = str('UPSTASH_REDIS_REST_TOKEN') ?? str('KV_REST_API_TOKEN');
+  if (!url || !token) throw new ConfigError('Connect an Upstash Redis database: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_URL and KV_REST_API_TOKEN).');
+  if (!/^https?:\/\//i.test(url)) throw new ConfigError('UPSTASH_REDIS_REST_URL must start with https://.');
+
+  const resendKey = str('RESEND_KEY') ?? '';
+  const from = str('EMAIL_FROM') ?? '';
+  const resendApi = str('RESEND_API') ?? 'https://api.resend.com';
+  const secret = str('ALERTS_KEY') ?? str('TELEGRAM_KEY') ?? '';
+
+  const store = new RedisStore({ url, token, prefix: str('REDIS_PREFIX') ?? 'chronobox:', lockTtlMs: LOCK_TTL_MS, fetch: deps.fetch });
+  const out = deps.log ?? defaultLog;
+  const secrets = [token, resendKey, secret].filter(Boolean);
+  const log: Log = (m) => out(secrets.reduce((t, s) => t.split(s).join('[secret]'), m));
+  r.store = store;
+  r.log = log;
+
+  const fb = new Feedback({ to, from, resendKey, resendApi, secret }, { store, fetch: deps.fetch, log });
+  fb.onProblem = (kind, error) => r.sentry?.note({ kind, error });
+  const page = await fb.handle({ method: req.method, url: req.url ?? FEEDBACK_PATH, headers: req.headers, body: req.body });
   return { status: page.status, body: page.html, headers: PAGE_HEADERS };
 }
 

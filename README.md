@@ -191,6 +191,16 @@ The same alert service can send the alerts by email, through Resend. `ALERTS_EMA
 - The alert service keeps the email address, the address of the Chronobox and since when, encrypted like the list of chats. Resend gets the address and the text of each email, because it sends them.
 - Every alert by email ends with a link that stops the alerts. It is the only link in it.
 
+## Feedback
+
+The footer has a **Feedback** link that opens a sheet with three outbound choices (`src/ui/feedback.tsx`, configured in `src/lib/chains.ts`):
+
+- **Leave a quick note** (`FEEDBACK_NOTE`): opens `/api/feedback` on the watcher service (`https://watcher.chrono.box/api/feedback`). No account and no email address are needed. The service forwards the note by email through Resend to `FEEDBACK_TO`, stores no copy of the note and no IP address, and rate-limits with a one-hour keyed hash.
+- **GitHub** (`FEEDBACK_GITHUB`): opens the public issues page of the repository.
+- **Email us** (`FEEDBACK_EMAIL`): opens `mailto:chronobox@zodiac.eco`.
+
+The app itself sends nothing and never attaches a wallet or Chronobox address. Set any of the three constants to `null` in a self-hosted copy to hide that option, or all three to hide **Feedback** in the footer.
+
 ## Run it
 
 Needs Node 22.18 or later.
