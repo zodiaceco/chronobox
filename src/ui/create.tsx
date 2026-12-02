@@ -93,6 +93,60 @@ function Screen(props: { title: string; lead?: string; children: ComponentChildr
   );
 }
 
+/**
+ * Some wallets (such as MetaMask/Blockaid) flag a setup that creates new contracts and moves funds
+ * in one transaction, or talks to a brand-new Safe with no history. Tell the owner why before and
+ * during confirmation, and give them the Chronobox address to check rather than telling them to
+ * ignore warnings.
+ */
+function WalletWarningNote(props: { safe: Address; mode: "review" | "work"; funded: boolean }) {
+  return (
+    <div class="notice notice-info wallet-warn">
+      <strong>Your wallet may show a warning</strong>
+      <p>
+        {props.mode === "review"
+          ? props.funded
+            ? "Some wallets warn when a transaction creates new contracts and moves money at the same time, or talks to a brand-new address with no history."
+            : "Some wallets warn when a transaction creates new contracts or talks to a brand-new address with no history."
+          : props.funded
+            ? "This step creates your time-lock contracts and sends to your new Chronobox, which has no history yet. Some wallets flag that automatically."
+            : "This step creates your time-lock contracts for your new Chronobox, which has no history yet. Some wallets flag that automatically."}
+      </p>
+      <details class="wallet-warn-more">
+        <summary>
+          <span class="wallet-warn-open">See what to check</span>
+          <span class="wallet-warn-close">Hide details</span>
+        </summary>
+        <div class="wallet-warn-body">
+          {props.mode === "review" ? (
+            <>
+              <p>
+                Here, the new contracts are your own Chronobox (<AddressText address={props.safe} />) and its time lock. Check that the address in
+                your wallet matches it and that you are on <strong>chrono.box</strong>.
+              </p>
+              {props.funded ? (
+                <p>
+                  Prefer not to move money during setup? Go back and choose <strong>Add money later</strong>, then deposit after the safety checks
+                  pass.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <p>
+                Your Chronobox address: <AddressText address={props.safe} full />
+              </p>
+              <p>
+                Check that the address in your wallet matches it and that you are on <strong>chrono.box</strong>.
+              </p>
+            </>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+}
+
 export function CreatePage(props: { session: Session; chain: Chain | undefined; onDone: (chain: Chain, safe: Address) => void }) {
   const { session, chain } = props;
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -718,6 +772,9 @@ export function CreatePage(props: { session: Session; chain: Chain | undefined; 
               );
             })}
           </ol>
+          {progress === "create" || progress === "lock" || progress === "batch" || progress === "waiting" ? (
+            <WalletWarningNote safe={plan?.safe ?? chronoboxOf(session.account)} mode="work" funded={chosen.length > 0 || gives} />
+          ) : null}
           {slow && !answered ? (
             <div class="wiz-slow">
               <p class="wiz-note">Your wallet has not answered yet. Look in your wallet: the request may still wait for you there.</p>
@@ -939,6 +996,7 @@ export function CreatePage(props: { session: Session; chain: Chain | undefined; 
             detail={giveDetail}
           />
         ) : null}
+        <WalletWarningNote safe={plan?.safe ?? chronoboxOf(session.account)} mode="review" funded={chosen.length > 0 || gives} />
         {plan?.created ? <Notice kind="info">Your Chronobox is created already. Only the time delay is not on yet.</Notice> : null}
         {loadError ? (
           <Notice kind="bad" title="We could not read what your wallet has already.">

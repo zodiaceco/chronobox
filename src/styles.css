@@ -3338,9 +3338,66 @@ button.row-strong:hover .row-hint {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .more summary::after {
+  .more summary::after,
+  .wallet-warn-more summary::after {
     transition: none;
   }
+}
+
+/* Wallet-warning explanation on setup review and signing: lead visible, details one tap away. */
+.wallet-warn {
+  gap: 6px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.wallet-warn p {
+  margin: 0;
+}
+
+.wallet-warn-more summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-top: 2px;
+  border-radius: 6px;
+}
+
+.wallet-warn-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.wallet-warn-more summary::after {
+  content: "";
+  width: 5.5px;
+  height: 5.5px;
+  border-right: 1.7px solid currentColor;
+  border-bottom: 1.7px solid currentColor;
+  transform: translateY(-1.5px) rotate(45deg);
+  transition: transform 0.15s ease;
+  flex: none;
+}
+
+.wallet-warn-more[open] summary::after {
+  transform: translateY(1.5px) rotate(-135deg);
+}
+
+.wallet-warn-more[open] .wallet-warn-open,
+.wallet-warn-more:not([open]) .wallet-warn-close {
+  display: none;
+}
+
+.wallet-warn-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--blue-border);
+  display: grid;
+  gap: 8px;
 }
 
 /* The sky behind the foot of the page: no planet, a soft blue light on the page's own colour. */
