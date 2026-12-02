@@ -242,7 +242,7 @@ An earlier version asked for consent before each update. That was removed. A pro
 
 What you get instead:
 
-- **The footer shows the version and the first 8 characters of the build hash.** After an update it also says "updated since your last visit".
+- **The footer shows the first 8 characters of the build hash.** After an update it also says "updated since your last visit".
 - **The build is reproducible.** `npm run build` prints one build hash and writes `out/build.json` with the sha256 of every file. Two people who build the same commit get the same hash, so anybody can check that a site serves the published code.
 - **You can pin a version.** A build is a folder of static files with relative paths. It works from any address: your own server, a folder on a server, or IPFS. A copy at an address that you control, or at a content address, changes only when you change it.
 
