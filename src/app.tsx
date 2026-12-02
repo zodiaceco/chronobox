@@ -8,6 +8,7 @@ import { AddressText, Button, Modal, Notice, type Session } from "./ui/common.ts
 import { ALERTS, AlertsPage } from "./ui/alerts.tsx";
 import { CreatePage } from "./ui/create.tsx";
 import { DevBar } from "./ui/devbar.tsx";
+import { FEEDBACK, FeedbackSheet } from "./ui/feedback.tsx";
 import { ByZodiac, Lockup } from "./ui/logo.tsx";
 import { OpenPage, StartPage } from "./ui/start.tsx";
 import { HomePage } from "./ui/home.tsx";
@@ -76,6 +77,7 @@ export function App() {
   const [wallets, setWallets] = useState<WalletOption[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -330,7 +332,16 @@ export function App() {
       <footer class="foot">
         <ByZodiac />
         <span class="muted">
-          <a href="#/technical">How it is built</a> · <a href="#/legal">Legal & imprint</a> ·{" "}
+          <a href="#/technical">How it is built</a> ·{" "}
+          {FEEDBACK ? (
+            <>
+              <button type="button" class="foot-link" onClick={() => setFeedbackOpen(true)}>
+                Feedback
+              </button>{" "}
+              ·{" "}
+            </>
+          ) : null}
+          <a href="#/legal">Legal & imprint</a> ·{" "}
           <a href={REPO} target="_blank" rel="noreferrer noopener">
             GitHub
           </a>
@@ -343,6 +354,8 @@ export function App() {
       </footer>
       {__DEV__ ? <DevBar /> : null}
       <div class="horizon" aria-hidden="true" />
+
+      {feedbackOpen ? <FeedbackSheet onClose={() => setFeedbackOpen(false)} /> : null}
 
       {connectOpen ? (
         <Modal title="Connect your wallet" lead={wallets.length === 0 ? undefined : "It will control your Chronobox."} onClose={() => setConnectOpen(false)}>

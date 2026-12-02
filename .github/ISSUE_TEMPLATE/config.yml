@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Leave a quick note (no account needed)
+    url: https://watcher.chrono.box/api/feedback
+    about: Send a private note to the Chronobox team without a GitHub account.
+  - name: Email the Chronobox team
+    url: mailto:chronobox@zodiac.eco
+    about: Write directly to chronobox@zodiac.eco.

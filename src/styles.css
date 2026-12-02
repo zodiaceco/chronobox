@@ -179,6 +179,16 @@ main {
   font-size: 0.8125rem;
 }
 
+.foot-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* The Zodiac horizon: the top of the blue dome from the Zodiac icon, at the very bottom of the page. */
 .horizon {
   position: absolute;
@@ -2438,15 +2448,19 @@ a:focus-visible {
   text-align: left;
 }
 
-button.row {
+button.row,
+a.row {
   cursor: pointer;
+  text-decoration: none;
 }
 
-button.row:hover {
+button.row:hover,
+a.row:hover {
   background: var(--panel);
 }
 
-button.row:focus-visible {
+button.row:focus-visible,
+a.row:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }

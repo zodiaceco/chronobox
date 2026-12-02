@@ -4,6 +4,7 @@ export * from './chain.ts';
 export * from './config.ts';
 export * from './describe.ts';
 export * from './email.ts';
+export * from './feedback.ts';
 export * from './format.ts';
 export * from './guardian.ts';
 export * from './multicall.ts';

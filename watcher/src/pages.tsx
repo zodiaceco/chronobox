@@ -9,22 +9,25 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 /** Where the pages are, on Vercel and in the CLI. */
 export const EMAIL_PATH = '/api/email';
+/** Where the quick-note feedback page is, on Vercel. */
+export const FEEDBACK_PATH = '/api/feedback';
 
 export type Page = { status: number; html: string };
 
 const STYLE =
   'body{margin:0;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;color:#111;background:#f5f5f7}' +
-  'main{max-width:400px;margin:8vh auto;padding:24px;background:#fff;border:1px solid #e3e3e6;border-radius:24px}' +
+  'main{max-width:440px;margin:8vh auto;padding:24px;background:#fff;border:1px solid #e3e3e6;border-radius:24px}' +
   '.mark{margin:0 0 18px;color:#111;font-size:.8rem;font-weight:600;letter-spacing:.14em}' +
   'h1{margin:0 0 8px;font-size:1.4rem;letter-spacing:-.015em}p{margin:0 0 14px;color:#555;overflow-wrap:anywhere}' +
-  'input{box-sizing:border-box;width:100%;margin:0 0 12px;padding:13px 14px;border:1px solid #cfcfd4;border-radius:14px;background:#fff;color:#111;font:inherit}' +
+  'input,textarea{box-sizing:border-box;width:100%;margin:0 0 12px;padding:13px 14px;border:1px solid #cfcfd4;border-radius:14px;background:#fff;color:#111;font:inherit}' +
+  'textarea{min-height:150px;resize:vertical;line-height:1.45}' +
   'button{width:100%;min-height:50px;border:0;border-radius:999px;background:#111;color:#fff;font:inherit;font-weight:600;cursor:pointer}' +
   'small{display:block;margin-top:14px;color:#777;font-size:.85rem}.bad{color:#b3261e}' +
   '@media (max-width:460px){main{margin:0;min-height:100vh;border:0;border-radius:0}}' +
   '@media (prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}main{background:#151517;border-color:#2c2c2e}.mark,h1{color:#f5f5f7}p{color:#a1a1a6}' +
-  'input{background:#000;border-color:#3a3a3c;color:#f5f5f7}button{background:#f5f5f7;color:#111}small{color:#8e8e93}}';
+  'input,textarea{background:#000;border-color:#3a3a3c;color:#f5f5f7}button{background:#f5f5f7;color:#111}small{color:#8e8e93}}';
 
-function Layout({ title, children }: { title: string; children: ReactNode }) {
+function Layout({ title, mark = 'CHRONOBOX ALERTS', children }: { title: string; mark?: string; children: ReactNode }) {
   return (
     <html lang="en">
       <head>
@@ -36,7 +39,7 @@ function Layout({ title, children }: { title: string; children: ReactNode }) {
       </head>
       <body>
         <main>
-          <p className="mark">CHRONOBOX ALERTS</p>
+          <p className="mark">{mark}</p>
           <h1>{title}</h1>
           {children}
         </main>
@@ -46,8 +49,8 @@ function Layout({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** A page with its status. */
-function page(status: number, title: string, children: ReactNode): Page {
-  return { status, html: '<!doctype html>' + renderToStaticMarkup(<Layout title={title}>{children}</Layout>) };
+function page(status: number, title: string, children: ReactNode, mark?: string): Page {
+  return { status, html: '<!doctype html>' + renderToStaticMarkup(<Layout title={title} mark={mark}>{children}</Layout>) };
 }
 
 /** A form that posts one hidden field back, with one button. */
@@ -144,3 +147,30 @@ export const notSent = () => page(502, 'That did not work', <p>We could not send
 export const tooLong = () => page(413, 'That is too long', <p>Open the link again from the Chronobox.</p>);
 export const nothingHere = (status = 404) => page(status, 'Nothing here', <p>Open the link again from the Chronobox or from an email.</p>);
 export const broken = () => page(500, 'Something went wrong', <p>Try again in a few minutes.</p>);
+
+// --- Feedback: quick note (no account, no email required, nothing kept here)
+
+const feedbackPage = (status: number, title: string, children: ReactNode) => page(status, title, children, 'CHRONOBOX FEEDBACK');
+
+export const feedbackForm = (o: { note?: string; problem?: string; maxChars: number }, status = 200) => feedbackPage(status, 'Leave a quick note', <>
+  <p>No account, no email needed. Tell us what is unclear, broken or missing.</p>
+  {o.problem ? <p className="bad">{o.problem}</p> : null}
+  <form method="post" action={FEEDBACK_PATH}>
+    <textarea name="note" defaultValue={o.note ?? ''} maxLength={o.maxChars} placeholder="Write your note here…" required autoFocus />
+    <button type="submit">Send note</button>
+  </form>
+  <small>
+    We do not keep your note here and we do not store your IP address. Your note goes to the Chronobox team by email through Resend.
+    Leave out your wallet or Chronobox address to stay private. If you want a reply, include a way to reach you.
+  </small>
+</>);
+
+export const feedbackSent = () => feedbackPage(200, 'Thank you', <>
+  <p>Your note was sent to the Chronobox team.</p>
+  <small>We did not keep a copy here. You can close this page.</small>
+</>);
+
+export const feedbackTooMany = () => feedbackPage(429, 'Too many notes', <p>Try again in an hour.</p>);
+export const feedbackTooLong = () => feedbackPage(413, 'That is too long', <p>Go back and shorten your note.</p>);
+export const feedbackNothingHere = (status = 404) => feedbackPage(status, 'Nothing here', <p>Open the feedback link again from Chronobox.</p>);
+export const feedbackBroken = () => feedbackPage(500, 'Something went wrong', <p>Try again in a few minutes.</p>);
