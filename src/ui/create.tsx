@@ -81,7 +81,7 @@ const listOf = (parts: string[]): string => (parts.length <= 1 ? parts.join("") 
 /** The same for parts that can have an "and" inside: "a, b and c, and d". */
 const stepsOf = (parts: string[]): string => (parts.length <= 2 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`);
 /** ?fund=one shows the slider on the row in use only. A way to compare the two layouts. */
-const CALM = new URLSearchParams(location.search).get("fund") === "one";
+const CALM = typeof location !== "undefined" && new URLSearchParams(location.search).get("fund") === "one";
 
 function Screen(props: { title: string; lead?: string; children: ComponentChildren }) {
   return (

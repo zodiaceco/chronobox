@@ -6,11 +6,15 @@
  */
 import "../technical.css";
 import type { ComponentChildren } from "preact";
-import { CONTRACTS, DELAY_DOCS, ROLES_DOCS } from "../lib/chains.ts";
+import { CONTRACTS, DELAY_DOCS, REPO, ROLES_DOCS } from "../lib/chains.ts";
+import { pageHref } from "../lib/seo.ts";
 import { BoxArt, GuardianArt, SunArt, WalletArt } from "./art.tsx";
 import { Tick } from "./common.tsx";
 
-const BUILD = (document.querySelector('meta[name="chronobox-build"]')?.getAttribute("content") ?? "").slice(0, 8);
+function buildId(): string {
+  if (typeof document === "undefined") return "__BUILD_HASH__".slice(0, 8);
+  return (document.querySelector('meta[name="chronobox-build"]')?.getAttribute("content") ?? "").slice(0, 8);
+}
 
 function Ext(props: { href: string; children: ComponentChildren }) {
   return (
@@ -34,10 +38,11 @@ function Contract(props: { address: string }) {
 
 // The path of the money is drawn with the pictures from art.tsx: the wallet, the mark, the box.
 
-export function TechnicalPage() {
+export function TechnicalPage(props: { build?: string }) {
+  const build = props.build ?? buildId();
   return (
     <section class="tech">
-      <a class="wiz-back tech-back" href="#/">
+      <a class="wiz-back tech-back" href={pageHref("start")}>
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -322,6 +327,30 @@ export function TechnicalPage() {
       </div>
 
       <div class="tech-block">
+        <h2>Formally modeled</h2>
+        <p class="tech-note">
+          The contracts are audited individually. The way they are wired together (your wallet, the Vault Delay, the cancel-only Roles
+          permission, the optional guardian Council Safe, and the Recovery Delay) is modeled in{" "}
+          <Ext href={`${REPO}/blob/main/spec/chronobox.qnt`}>Quint (spec/chronobox.qnt)</Ext> and checked at 48-hour and 72-hour withdrawal
+          delays against leaked keys, hostile guardians, and coercion.
+        </p>
+        <ul class="tech-checks">
+          <li>
+            <Tick on />
+            <strong>Life before funds:</strong> coercion of the owner cannot produce an instant payout, and harming the owner does not unlock the vault.
+          </li>
+          <li>
+            <Tick on />
+            <strong>Lost before stolen:</strong> even under a leaked key or stalemate, funds may be paused, never stolen by the attacker.
+          </li>
+        </ul>
+        <p class="tech-note">
+          Read the full threat model in <Ext href={`${REPO}/blob/main/spec/MECHANISM.md`}>spec/MECHANISM.md</Ext> or see plain-language answers
+          in the <a href={pageHref("faq")}>FAQ</a>.
+        </p>
+      </div>
+
+      <div class="tech-block">
         <h2>See for yourself</h2>
         <ul class="tech-rows">
           <li>
@@ -331,7 +360,7 @@ export function TechnicalPage() {
           <li>
             <span>This build</span>
             <span class="tech-value tech-mono">
-              {BUILD || "unknown"}
+              {build || "unknown"}
             </span>
           </li>
           <li>
