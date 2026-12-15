@@ -91,7 +91,10 @@ export function StartPage(props: { onConnect: () => void }) {
       </section>
 
       <section class="section" aria-labelledby="why-delay">
-        <h2 id="why-delay">Choose your own reversibility</h2>
+        {/* Two parts, so a narrow screen breaks the line between the question and the answer. */}
+        <h2 id="why-delay" class="start-question">
+          <span>Made a mistake?</span> <span>Undo your transaction.</span>
+        </h2>
         <ul class="start-pillars">
           <li>
             <h3>Cancel before funds leave</h3>
@@ -115,9 +118,7 @@ export function StartPage(props: { onConnect: () => void }) {
             </p>
           </li>
         </ul>
-        <p class="start-links">
-          <a href={pageHref("technical")}>How it is built</a> · <a href={pageHref("faq")}>Frequently asked questions</a>
-        </p>
+        {/* No links here: "How it is built" and the FAQ are in the footer, right under the end of this page. */}
       </section>
 
       {/* At the end of the page, the way in once more, and the way to any Chronobox by its address. */}
