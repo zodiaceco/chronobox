@@ -7,10 +7,13 @@
  */
 import { REPO } from "./chains.ts";
 
-export const SITE_ORIGIN = "https://chrono.box";
+/** The host that serves the site. chrono.box redirects to it. build.mjs and static/robots.txt must name the same host. */
+export const SITE_ORIGIN = "https://www.chrono.box";
+/** The title of every page that is not in PAGE_META: a Chronobox, the setup, the alerts page. */
+export const SITE_NAME = "Chronobox by Zodiac";
 export const OG_IMAGE_PATH = "og-image.png";
 export const OG_IMAGE_URL = `${SITE_ORIGIN}/${OG_IMAGE_PATH}`;
-export const OG_IMAGE_ALT = "Chronobox by Zodiac — Money that cannot leave in a hurry.";
+export const OG_IMAGE_ALT = "Chronobox by Zodiac. Money that cannot leave in a hurry.";
 
 export type PublicPage = "start" | "technical" | "faq" | "open" | "legal" | "privacy" | "terms" | "imprint";
 
@@ -30,7 +33,7 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   start: {
     dir: "",
     canonicalPath: "/",
-    title: "Chronobox by Zodiac — Time-Locked Crypto Vault (Withdrawal Delay on Safe)",
+    title: "Chronobox by Zodiac: Time-Locked Crypto Vault (Withdrawal Delay on Safe)",
     description:
       "Choose your own reversibility: a non-custodial crypto timelock vault with a 48-hour default cancellation window (1 hour to 90 days), instant cancel, and optional guardian recovery on Ethereum, Base, Arbitrum, and Gnosis.",
     inSitemap: true,
@@ -39,25 +42,25 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   technical: {
     dir: "how-it-is-built",
     canonicalPath: "/how-it-is-built/",
-    title: "How Chronobox Is Built — Safe 1.4.1, Zodiac Delay & Quint Formal Model",
+    title: "How Chronobox Is Built: Safe 1.4.1, Zodiac Delay & Quint Formal Model",
     description:
-      "Four audited parts and no back door: a no-owner Safe 1.4.1, Zodiac Delay timelock, cancel-only Zodiac Roles 2.1.1, optional guardian recovery, and a Quint formal verification model checked at 48h and 72h.",
+      "Four audited parts and no back door: a no-owner Safe 1.4.1, Zodiac Delay timelock, cancel-only Zodiac Roles 2.1.1, optional guardian recovery, and a formal model in Quint, checked at 48h and 72h.",
     inSitemap: true,
     priority: "0.9",
   },
   faq: {
     dir: "faq",
     canonicalPath: "/faq/",
-    title: "Chronobox FAQ — Reversible Crypto Withdrawals, Wrench Attacks & Guardians",
+    title: "Chronobox FAQ: Reversible Crypto Withdrawals, Wrench Attacks & Guardians",
     description:
-      "Answers on Chronobox's 48-hour cancellation window, choosing your own reversibility vs bank fraud protection, wrench attack defense, stolen keys, audits, Quint formal verification, and guardian recovery.",
+      "Answers on Chronobox's 48-hour cancellation window, choosing your own reversibility vs bank fraud protection, wrench attack defense, stolen keys, audits, the Quint formal model, and guardian recovery.",
     inSitemap: true,
     priority: "0.9",
   },
   open: {
     dir: "open",
     canonicalPath: "/open/",
-    title: "Open a Chronobox by Address — Chronobox by Zodiac",
+    title: "Open a Chronobox by Address | Chronobox by Zodiac",
     description:
       "Open and verify any Chronobox timelock vault by its Ethereum, Base, Arbitrum One, or Gnosis address directly on chain. No account and no server.",
     inSitemap: true,
@@ -66,7 +69,7 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   legal: {
     dir: "legal",
     canonicalPath: "/legal/",
-    title: "Legal & Imprint — Chronobox by Zodiac",
+    title: "Legal & Imprint | Chronobox by Zodiac",
     description: "Privacy policy, terms of use, and legal imprint for Chronobox by Zodiac.",
     inSitemap: false,
     priority: "0.2",
@@ -74,7 +77,7 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   privacy: {
     dir: "privacy",
     canonicalPath: "/privacy/",
-    title: "Privacy Policy — Chronobox by Zodiac",
+    title: "Privacy Policy | Chronobox by Zodiac",
     description: "Chronobox has no account, no server, and no analytics. Read what stays in your browser and how optional alerts work.",
     inSitemap: false,
     priority: "0.2",
@@ -82,7 +85,7 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   terms: {
     dir: "terms",
     canonicalPath: "/terms/",
-    title: "Terms of Use — Chronobox by Zodiac",
+    title: "Terms of Use | Chronobox by Zodiac",
     description: "Terms of use for the Chronobox interface by Zodiac Labs GmbH.",
     inSitemap: false,
     priority: "0.2",
@@ -90,7 +93,7 @@ export const PAGE_META: Record<PublicPage, PageMeta> = {
   imprint: {
     dir: "imprint",
     canonicalPath: "/imprint/",
-    title: "Imprint — Chronobox by Zodiac",
+    title: "Imprint | Chronobox by Zodiac",
     description: "Legal imprint for Zodiac Labs GmbH, publisher of Chronobox.",
     inSitemap: false,
     priority: "0.2",
@@ -119,7 +122,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "reverse-withdrawal",
         question: "Can I reverse or cancel an approved crypto withdrawal?",
         answer:
-          "Yes. Every withdrawal from a Chronobox sits in a mandatory waiting period before it can execute — 48 hours by default, or any delay you choose from 1 hour to 90 days. Until that window ends, you (or your optional guardian) can cancel the withdrawal at once with a single transaction, and no funds leave the vault.",
+          "Yes. Every withdrawal from a Chronobox sits in a mandatory waiting period before it can execute: 48 hours by default, or any delay you choose from 1 hour to 90 days. Until that window ends, you (or your optional guardian) can cancel the withdrawal at once with a single transaction, and no funds leave the vault.",
       },
       {
         id: "vs-banks",
@@ -131,7 +134,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "need-fast",
         question: "What if I need the money fast?",
         answer:
-          "Then it is in the wrong place. Keep what you spend day to day in your regular wallet and put the rest in a Chronobox behind a wait. Nobody can shorten the wait — not even you — because any exception you can use, an attacker or scammer can force you to use too.",
+          "Then it is in the wrong place. Keep what you spend day to day in your regular wallet and put the rest in a Chronobox behind a wait. Nobody can shorten the wait, not even you, because any exception you can use, an attacker or scammer can force you to use too.",
       },
       {
         id: "destination",
@@ -148,13 +151,13 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "wrench-attack",
         question: "How does Chronobox protect against a $5 wrench attack or physical coercion?",
         answer:
-          "Physical extortion and home invasions rely on an instant payout. Even if an attacker forces you to sign a withdrawal or hands over your hardware wallet, the on-chain time lock refuses to release the funds until the full delay expires. That removes the quick win and gives you — or an off-site guardian — days to cancel and get help.",
+          "Physical extortion and home invasions rely on an instant payout. Even if an attacker forces you to sign a withdrawal or hands over your hardware wallet, the on-chain time lock refuses to release the funds until the full delay expires. That removes the quick win and gives you, or an off-site guardian, days to cancel and get help.",
       },
       {
         id: "stolen-key",
         question: "What if somebody steals my key or tricks me with a drainer?",
         answer:
-          "An attacker with your key can only queue a withdrawal — they cannot drain your Chronobox immediately. Optional Telegram or email alerts notify you as soon as a withdrawal is queued, giving you the full delay window to cancel it. With an optional guardian, you and your guardian can rotate to a new wallet at once so the stolen key controls nothing.",
+          "An attacker with your key can only queue a withdrawal. They cannot drain your Chronobox immediately. Optional Telegram or email alerts notify you as soon as a withdrawal is queued, giving you the full delay window to cancel it. To send an alert, our alert service must know who follows a Chronobox, and we can see that. If you do not want that, run the alert service yourself. With an optional guardian, you and your guardian can rotate to a new wallet at once so the stolen key controls nothing.",
       },
       {
         id: "thief-block",
@@ -166,13 +169,13 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "hardware-or-multisig",
         question: "Why not just use a hardware wallet or a multisig?",
         answer:
-          "Use them together with Chronobox. Hardware wallets and multisigs protect the key; Chronobox protects the moment. Even the right key — or a coerced multisig quorum — still has to wait out the cancellation window. Your controlling wallet can be a hardware wallet, a Safe multisig, or an EIP-7702 smart account.",
+          "Use them together with Chronobox. Hardware wallets and multisigs protect the key; Chronobox protects the moment. Even the right key, or a coerced multisig quorum, still has to wait out the cancellation window. Your controlling wallet can be a hardware wallet, a Safe multisig, or an EIP-7702 smart account.",
       },
       {
         id: "lost-wallet",
         question: "What if I lose my wallet? How does guardian recovery work?",
         answer:
-          "Your wallet's own backup (seed phrase or other Safe signers) still works. You can also add an optional guardian — a second device or a trusted person — and enable recovery. If you lose your wallet, your guardian can initiate a handover to a new wallet after a long waiting period (90, 180, or 365 days, or 30 to 730 days custom). You can stop any recovery immediately while it waits, and a guardian can never withdraw funds.",
+          "Your wallet's own backup (seed phrase or other Safe signers) still works. You can also add an optional guardian, a second device or a trusted person, and turn on recovery. If you lose your wallet, your guardian can start a recovery to a new wallet that the guardian chooses. It waits a long time first (90, 180, or 365 days, or 30 to 730 days custom), and you can stop it at once while it waits. A guardian cannot withdraw. But if you do not stop a recovery in time, the wallet your guardian chose controls your Chronobox, so choose a guardian you trust.",
       },
     ],
   },
@@ -181,9 +184,9 @@ export const FAQ_SECTIONS: FaqSection[] = [
     items: [
       {
         id: "audited-formal",
-        question: "Is Chronobox audited and formally verified?",
+        question: "Is Chronobox audited, and is there a formal model?",
         answer:
-          "Chronobox deploys no custom contracts of its own. Every vault is wired exclusively from audited, battle-tested contracts: Safe 1.4.1 (audited by Ackee Blockchain), Zodiac Delay (audited by G0 Group), and Zodiac Roles 2.1.1 (audited by G0 Group and Omniscia). The key-control mechanism is also formally modeled in Quint (spec/chronobox.qnt in the GitHub repository) and checked at 48-hour and 72-hour delays against coercion and leaked-key scenarios.",
+          "Chronobox deploys no custom contracts of its own. Every vault is wired exclusively from audited contracts that have been in use for years: Safe 1.4.1 (audited by Ackee Blockchain), Zodiac Delay (audited by G0 Group), and Zodiac Roles 2.1.1 (audited by G0 Group and Omniscia). The app itself has not been audited yet. The key-control mechanism is also modeled in Quint (spec/chronobox.qnt in the GitHub repository) and checked at 48-hour and 72-hour delays against coercion and leaked-key scenarios.",
       },
       {
         id: "can-zodiac-freeze",
@@ -201,7 +204,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "privacy-trust",
         question: "Is Chronobox private, and why should I trust the website?",
         answer:
-          "The app has no account, no KYC, no cookies, and no tracking. It reads blockchain state directly through your wallet and checks every contract invariant on chain every time you open a vault. Every release is a reproducible static build whose build hash is shown in the footer, so anyone can rebuild and host it locally or on IPFS. On-chain vault addresses remain public on the blockchain.",
+          "The app has no account, no KYC, no cookies, and no tracking. It reads blockchain state directly through your wallet and checks every contract invariant on chain every time you open a vault. Two things are exceptions, and you choose both. Alerts: to send one, our alert service must know who follows a Chronobox, and we can see that. Third-party services: when you switch them on, Blockscout sees your IP address and the address of your Chronobox. Every release is a reproducible static build whose build hash is shown in the footer, so anyone can rebuild and host it locally or on IPFS. On-chain vault addresses remain public on the blockchain.",
       },
     ],
   },
@@ -309,7 +312,7 @@ export function structuredDataFor(page: PublicPage): Record<string, unknown>[] {
     const video = {
       "@context": "https://schema.org",
       "@type": "VideoObject",
-      name: "Chronobox by Zodiac — Money that cannot leave in a hurry",
+      name: "Chronobox by Zodiac: money that cannot leave in a hurry",
       description:
         "How Chronobox uses a no-owner Safe and Zodiac Delay to add a mandatory withdrawal cancellation window and optional guardian recovery to your crypto.",
       thumbnailUrl: `${SITE_ORIGIN}/chronobox-film-poster.jpg`,

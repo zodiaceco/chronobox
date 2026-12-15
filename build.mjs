@@ -50,9 +50,10 @@ const PROD_CONNECT = "connect-src https://eth.blockscout.com https://eth-sepolia
 const DEV_CONNECT = `${PROD_CONNECT} 'self' http://127.0.0.1:8545 http://localhost:8545 http://127.0.0.1:8546`;
 const HASH_PLACEHOLDER = "__BUILD_HASH__";
 const SHORT_HASH_PLACEHOLDER = "__BUILD_SHORT__";
-const SITE_ORIGIN = "https://chrono.box";
+// The same host and text as in src/lib/seo.ts. test/seo.test.ts compares the built pages with that file.
+const SITE_ORIGIN = "https://www.chrono.box";
 const OG_IMAGE_URL = `${SITE_ORIGIN}/og-image.png`;
-const OG_IMAGE_ALT = "Chronobox by Zodiac — Money that cannot leave in a hurry.";
+const OG_IMAGE_ALT = "Chronobox by Zodiac. Money that cannot leave in a hurry.";
 
 function escAttr(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

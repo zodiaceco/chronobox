@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { type Chain, CHAINS, chainById, chainByShort, REPO } from "./lib/chains.ts";
 import { shortAddress } from "./lib/format.ts";
 import { type Address, parseAddress } from "./lib/hex.ts";
-import { PAGE_META, type PublicPage, pageHref, parsePublicPathname } from "./lib/seo.ts";
+import { PAGE_META, type PublicPage, SITE_NAME, pageHref, parsePublicPathname } from "./lib/seo.ts";
 import { buildChanged, lastWallet, setLastAccount, setLastWallet } from "./lib/store.ts";
 import { type WalletOption, accountsOf, chainIdOf, errorText, isRejection, rpcOf, switchChain, watchWallets } from "./lib/wallet.ts";
 import { AddressText, Button, Modal, Notice, type Session } from "./ui/common.tsx";
@@ -146,7 +146,12 @@ export function App(props: { initialPage?: PublicPage; buildHash?: string } = {}
   }, []);
 
   useEffect(() => {
-    if (!IS_BROWSER || !isPublicPage(route.page)) return;
+    if (!IS_BROWSER) return;
+    // A Chronobox, the setup and the alerts page are not public pages: they get the plain name, not the title of the page before.
+    if (!isPublicPage(route.page)) {
+      document.title = SITE_NAME;
+      return;
+    }
     const meta = PAGE_META[route.page];
     document.title = meta.title;
     const desc = document.querySelector('meta[name="description"]');

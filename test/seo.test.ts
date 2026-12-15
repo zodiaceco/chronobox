@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ALL_FAQ_ITEMS, PAGE_META, PUBLIC_PAGES, SITE_ORIGIN, parsePublicPathname, structuredDataFor } from "../src/lib/seo.ts";
+import { ALL_FAQ_ITEMS, OG_IMAGE_ALT, PAGE_META, PUBLIC_PAGES, SITE_ORIGIN, parsePublicPathname, structuredDataFor } from "../src/lib/seo.ts";
 
 const OUT = path.resolve(import.meta.dirname, "../out");
 
@@ -37,7 +37,7 @@ test("production out/ contains pre-rendered SEO pages, valid JSON-LD, robots.txt
   if (!existsSync(path.join(OUT, "build.json"))) return;
 
   const robots = readFileSync(path.join(OUT, "robots.txt"), "utf8");
-  assert.match(robots, /Sitemap: https:\/\/chrono\.box\/sitemap\.xml/);
+  assert.ok(robots.includes(`Sitemap: ${SITE_ORIGIN}/sitemap.xml`), "robots.txt names the sitemap on the host of the site");
 
   const sitemap = readFileSync(path.join(OUT, "sitemap.xml"), "utf8");
   for (const page of PUBLIC_PAGES) {
@@ -48,6 +48,9 @@ test("production out/ contains pre-rendered SEO pages, valid JSON-LD, robots.txt
 
     assert.ok(html.includes(`<link rel="canonical" href="${SITE_ORIGIN}${meta.canonicalPath}">`), `${page}: canonical`);
     assert.ok(html.includes(`<meta name="chronobox-base" content="${expectedBase}">`), `${page}: base`);
+    assert.ok(html.includes(`<meta property="og:image:alt" content="${OG_IMAGE_ALT}">`), `${page}: og:image:alt`);
+    // The script that hides the drawn page on a link with its route in the hash must run before the first paint: in the head, before the style sheet.
+    assert.match(html, new RegExp(`<script src="${expectedBase.replace(/\./g, "\\.")}hash-route\\.js"></script>\\s*<link rel="stylesheet"`), `${page}: hash-route script`);
     assert.ok(html.includes(`<link rel="stylesheet" href="${expectedBase}assets/app-`), `${page}: css relative path`);
     assert.ok(html.includes(`<meta property="og:image" content="${SITE_ORIGIN}/og-image.png">`), `${page}: og:image`);
     assert.ok(!html.includes("__BUILD_HASH__") && !html.includes("__BUILD_SHORT__"), `${page}: no build placeholders left`);

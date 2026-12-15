@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://chrono.box/sitemap.xml
+Sitemap: https://www.chrono.box/sitemap.xml

@@ -329,8 +329,8 @@ export function TechnicalPage(props: { build?: string }) {
       <div class="tech-block">
         <h2>Formally modeled</h2>
         <p class="tech-note">
-          The contracts are audited individually. The way they are wired together — your wallet, the Vault Delay, the cancel-only Roles
-          permission, the optional guardian Council Safe, and the Recovery Delay — is formally modeled in{" "}
+          The contracts are audited individually. The way they are wired together (your wallet, the Vault Delay, the cancel-only Roles
+          permission, the optional guardian Council Safe, and the Recovery Delay) is modeled in{" "}
           <Ext href={`${REPO}/blob/main/spec/chronobox.qnt`}>Quint (spec/chronobox.qnt)</Ext> and checked at 48-hour and 72-hour withdrawal
           delays against leaked keys, hostile guardians, and coercion.
         </p>

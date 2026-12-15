@@ -63,6 +63,11 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* A link with its route in the hash: hide the page drawn in the HTML until the app draws the right one. See static/hash-route.js. */
+html.hash-route #app {
+  display: none;
+}
+
 body {
   margin: 0;
   background: var(--bg);

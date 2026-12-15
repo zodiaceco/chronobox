@@ -3,7 +3,7 @@ import { DELAY_DOCS, ROLES_DOCS } from "../lib/chains.ts";
 import { pageHref } from "../lib/seo.ts";
 
 /**
- * Privacy policy (#/privacy) and imprint (#/imprint). Same column as the
+ * Privacy policy (/privacy/) and imprint (/imprint/). Same column as the
  * technical page. Every claim here must stay true for the code: when the app
  * starts to store, send or load something new, change this page in the same
  * commit.

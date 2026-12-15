@@ -32,10 +32,7 @@ export function StartPage(props: { onConnect: () => void }) {
     <div class="start">
       <section class="hero">
         <h1>Money that cannot leave in a hurry.</h1>
-        <p class="lead">
-          A non-custodial crypto timelock vault where every withdrawal waits your cancellation window (48 hours by default, or 1 hour to 90 days) and
-          can be cancelled at once. No scam, stolen key, or threat can make it faster. Not even you can.
-        </p>
+        <p class="lead">Every withdrawal has to wait. No password, no threat and no stolen key can make it faster. Not even you can.</p>
         <div class="hero-actions">
           <Button kind="primary" onClick={props.onConnect}>
             Get started
@@ -99,7 +96,7 @@ export function StartPage(props: { onConnect: () => void }) {
           <li>
             <h3>Cancel before funds leave</h3>
             <p>
-              Pick a 48-hour default cancellation window — or any delay from 1 hour to 90 days. If a scam, drainer, or mistake triggers a withdrawal,
+              Pick a cancellation window: 48 hours by default, or any delay from 1 hour to 90 days. If a scam, drainer, or mistake triggers a withdrawal,
               you revert it on chain before it executes.
             </p>
           </li>
