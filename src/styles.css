@@ -1228,6 +1228,10 @@ a:focus-visible {
   margin-top: 72px;
 }
 
+.start-question span {
+  display: inline-block;
+}
+
 .start-pillars {
   list-style: none;
   margin: 0;
@@ -1258,17 +1262,6 @@ a:focus-visible {
   font-size: 0.94rem;
   line-height: 1.5;
   text-wrap: pretty;
-}
-
-.start-links {
-  text-align: center;
-  color: var(--muted);
-  font-size: 0.95rem;
-}
-
-.start-links a {
-  color: var(--blue-text);
-  text-underline-offset: 3px;
 }
 
 @media (max-width: 760px) {
