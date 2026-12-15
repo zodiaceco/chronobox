@@ -4,6 +4,7 @@
 import { useState } from "preact/hooks";
 import { type Chain, CHAINS, chainById, REPO } from "../lib/chains.ts";
 import { type Address, parseAddress } from "../lib/hex.ts";
+import { assetUrl, pageHref } from "../lib/seo.ts";
 import { Button } from "./common.tsx";
 import { HowItWorks } from "./how.tsx";
 
@@ -12,9 +13,13 @@ import { HowItWorks } from "./how.tsx";
 const FILM_TAG = __DEV__ ? String(Date.now()) : __FILM__;
 // Two sizes of the same film. A large screen gets the larger one, which stays sharp there and when the film
 // fills the screen. Every other screen gets 1920 x 1080, which every phone can play.
-const LARGE_SCREEN = typeof screen !== "undefined" && Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1) >= 2200;
-const FILM = `./chronobox-film${LARGE_SCREEN ? "-1440" : ""}.mp4?v=${FILM_TAG}`;
-const POSTER = `./chronobox-film-poster.jpg?v=${FILM_TAG}`;
+function filmUrl(): string {
+  const large = typeof screen !== "undefined" && typeof window !== "undefined" && Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1) >= 2200;
+  return `${assetUrl(`chronobox-film${large ? "-1440" : ""}.mp4`)}?v=${FILM_TAG}`;
+}
+function posterUrl(): string {
+  return `${assetUrl("chronobox-film-poster.jpg")}?v=${FILM_TAG}`;
+}
 
 export function vaultHref(chain: Chain, safe: Address): string {
   return `#/v/${chain.short}:${safe}`;
@@ -27,7 +32,10 @@ export function StartPage(props: { onConnect: () => void }) {
     <div class="start">
       <section class="hero">
         <h1>Money that cannot leave in a hurry.</h1>
-        <p class="lead">Every withdrawal has to wait. No password, no threat and no stolen key can make it faster. Not even you can.</p>
+        <p class="lead">
+          A non-custodial crypto timelock vault where every withdrawal waits your cancellation window (48 hours by default, or 1 hour to 90 days) and
+          can be cancelled at once. No scam, stolen key, or threat can make it faster. Not even you can.
+        </p>
         <div class="hero-actions">
           <Button kind="primary" onClick={props.onConnect}>
             Get started
@@ -72,10 +80,10 @@ export function StartPage(props: { onConnect: () => void }) {
 
       <section class="section film-section">
         {film ? (
-          <video class="film" src={FILM} poster={POSTER} controls autoplay playsinline />
+          <video class="film" src={filmUrl()} poster={posterUrl()} controls autoplay playsinline />
         ) : (
           <button type="button" class="film film-poster" aria-label="Play the film" onClick={() => setFilm(true)}>
-            <img src={POSTER} alt="" width="1920" height="1080" loading="lazy" />
+            <img src={posterUrl()} alt="Chronobox film: how a time-locked crypto vault with a withdrawal delay and instant cancel works" width="1920" height="1080" loading="lazy" />
             <span class="film-play">
               <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
                 <path d="M8 5v14l11-7z" fill="currentColor" />
@@ -85,12 +93,42 @@ export function StartPage(props: { onConnect: () => void }) {
         )}
       </section>
 
+      <section class="section" aria-labelledby="why-delay">
+        <h2 id="why-delay">Choose your own reversibility</h2>
+        <ul class="start-pillars">
+          <li>
+            <h3>Cancel before funds leave</h3>
+            <p>
+              Pick a 48-hour default cancellation window — or any delay from 1 hour to 90 days. If a scam, drainer, or mistake triggers a withdrawal,
+              you revert it on chain before it executes.
+            </p>
+          </li>
+          <li>
+            <h3>Defense against coercion and stolen keys</h3>
+            <p>
+              Hardware wallets and multisigs protect your key. Chronobox protects the moment: even the right key has to wait, neutralizing quick-win
+              drainers and physical wrench attacks.
+            </p>
+          </li>
+          <li>
+            <h3>Audited contracts, formally modeled</h3>
+            <p>
+              Built with zero custom contracts from Safe 1.4.1, Zodiac Delay, and Zodiac Roles 2.1.1, checked by a Quint formal model, with optional
+              guardian recovery on Ethereum, Base, Arbitrum One, and Gnosis.
+            </p>
+          </li>
+        </ul>
+        <p class="start-links">
+          <a href={pageHref("technical")}>How it is built</a> · <a href={pageHref("faq")}>Frequently asked questions</a>
+        </p>
+      </section>
+
       {/* At the end of the page, the way in once more, and the way to any Chronobox by its address. */}
       <section class="section section-center start-end">
         <Button kind="primary" onClick={props.onConnect}>
           Get started
         </Button>
-        <a class="link-button" href="#/open">
+        <a class="link-button" href={pageHref("open")}>
           Open a Chronobox by its address
         </a>
       </section>

@@ -1,7 +1,7 @@
 # Response headers for hosts that read this file (Netlify, Cloudflare Pages). vercel.json has the same headers for Vercel.
 # On another host, set the same headers in its own configuration.
 #
-# index.html must not be cached, so that an update reaches people on the next
+# HTML pages must not be cached, so that an update reaches people on the next
 # visit. The files in /assets have their content hash in the name and never change.
 
 /*
@@ -15,6 +15,9 @@
   Cache-Control: no-cache
 
 /index.html
+  Cache-Control: no-cache
+
+/*/index.html
   Cache-Control: no-cache
 
 /assets/*

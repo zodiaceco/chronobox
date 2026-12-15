@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { DELAY_DOCS, ROLES_DOCS } from "../lib/chains.ts";
+import { pageHref } from "../lib/seo.ts";
 
 /**
  * Privacy policy (#/privacy) and imprint (#/imprint). Same column as the
@@ -20,7 +21,7 @@ function Ext(props: { href: string; children: ComponentChildren }) {
 
 function Back(props: { to?: string }) {
   return (
-    <a class="wiz-back tech-back" href={props.to ?? "#/"}>
+    <a class="wiz-back tech-back" href={props.to ?? pageHref("start")}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
@@ -53,7 +54,7 @@ const Company = () => (
 export function PrivacyPage() {
   return (
     <section class="tech legal">
-      <Back to="#/legal" />
+      <Back to={pageHref("legal")} />
 
       <header class="tech-head">
         <h1>Privacy</h1>
@@ -285,7 +286,7 @@ export function PrivacyPage() {
 export function TermsPage() {
   return (
     <section class="tech legal">
-      <Back to="#/legal" />
+      <Back to={pageHref("legal")} />
 
       <header class="tech-head">
         <h1>Terms</h1>
@@ -295,7 +296,7 @@ export function TermsPage() {
 
       <Block title="1. Who we are">
         <p>
-          Chronobox is made by Zodiac Labs GmbH, Kolonnenstraße 8, 10827 Berlin, Germany (<a href="#/imprint">imprint</a>). These terms
+          Chronobox is made by Zodiac Labs GmbH, Kolonnenstraße 8, 10827 Berlin, Germany (<a href={pageHref("imprint")}>imprint</a>). These terms
           apply when you use this website and the app on it. When you create a Chronobox, you agree to them.
         </p>
       </Block>
@@ -376,7 +377,7 @@ export function TermsPage() {
 export function ImprintPage() {
   return (
     <section class="tech legal">
-      <Back to="#/legal" />
+      <Back to={pageHref("legal")} />
 
       <header class="tech-head">
         <h1>Imprint</h1>
@@ -446,9 +447,9 @@ export function ImprintPage() {
 /** One link in the footer leads here: the imprint, the privacy policy and the terms, each one click away. */
 export function LegalPage() {
   const pages = [
-    { href: "#/imprint", title: "Imprint", text: "Who makes Chronobox, and how to reach us." },
-    { href: "#/privacy", title: "Privacy", text: "What data there is, where it goes, and your rights." },
-    { href: "#/terms", title: "Terms", text: "The terms of using Chronobox." },
+    { href: pageHref("imprint"), title: "Imprint", text: "Who makes Chronobox, and how to reach us." },
+    { href: pageHref("privacy"), title: "Privacy", text: "What data there is, where it goes, and your rights." },
+    { href: pageHref("terms"), title: "Terms", text: "The terms of using Chronobox." },
   ];
   return (
     <section class="tech legal">

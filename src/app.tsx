@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { type Chain, CHAINS, chainById, chainByShort, REPO } from "./lib/chains.ts";
 import { shortAddress } from "./lib/format.ts";
 import { type Address, parseAddress } from "./lib/hex.ts";
+import { PAGE_META, type PublicPage, pageHref, parsePublicPathname } from "./lib/seo.ts";
 import { buildChanged, lastWallet, setLastAccount, setLastWallet } from "./lib/store.ts";
 import { type WalletOption, accountsOf, chainIdOf, errorText, isRejection, rpcOf, switchChain, watchWallets } from "./lib/wallet.ts";
 import { AddressText, Button, Modal, Notice, type Session } from "./ui/common.tsx";
 import { ALERTS, AlertsPage } from "./ui/alerts.tsx";
 import { CreatePage } from "./ui/create.tsx";
 import { DevBar } from "./ui/devbar.tsx";
+import { FaqPage } from "./ui/faq.tsx";
 import { FEEDBACK, FeedbackSheet } from "./ui/feedback.tsx";
 import { ByZodiac, Lockup } from "./ui/logo.tsx";
 import { OpenPage, StartPage } from "./ui/start.tsx";
@@ -29,6 +31,7 @@ type Route =
   | { page: "new" }
   | { page: "open" }
   | { page: "technical" }
+  | { page: "faq" }
   | { page: "privacy" }
   | { page: "states" }
   | { page: "terms" }
@@ -38,16 +41,22 @@ type Route =
   | { page: "alerts"; chain: Chain; safe: Address }
   | { page: "unknown" };
 
-/** The first 8 characters of the build hash, from index.html. "dev" in the dev server. */
-const BUILD = (document.querySelector('meta[name="chronobox-build"]')?.getAttribute("content") ?? "unknown").slice(0, 8);
-const UPDATED = buildChanged(BUILD);
+const IS_BROWSER = typeof document !== "undefined" && typeof window !== "undefined";
 
-function parseRoute(hash: string): Route {
+/** The first 8 characters of the build hash, from index.html. "dev" in the dev server. */
+const BUILD = IS_BROWSER
+  ? (document.querySelector('meta[name="chronobox-build"]')?.getAttribute("content") ?? "unknown").slice(0, 8)
+  : "__BUILD_HASH__".slice(0, 8);
+const UPDATED = IS_BROWSER ? buildChanged(BUILD) : false;
+
+function parseHashRoute(hash: string): Route | null {
+  if (!hash.startsWith("#/")) return null;
   const path = hash.replace(/^#/, "");
-  if (path === "" || path === "/" || !path.startsWith("/")) return { page: "start" };
+  if (path === "/") return { page: "start" };
   if (path === "/new") return { page: "new" };
   if (path === "/open") return { page: "open" };
-  if (path === "/technical") return { page: "technical" };
+  if (path === "/technical" || path === "/how-it-is-built") return { page: "technical" };
+  if (path === "/faq") return { page: "faq" };
   if (path === "/privacy") return { page: "privacy" };
   if (path === "/terms") return { page: "terms" };
   if (path === "/imprint") return { page: "imprint" };
@@ -72,8 +81,23 @@ function parseRoute(hash: string): Route {
   return { page: "unknown" };
 }
 
-export function App() {
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash));
+function parseRoute(pathname: string, hash: string): Route {
+  const fromHash = parseHashRoute(hash);
+  if (fromHash) return fromHash;
+  const pub = parsePublicPathname(pathname);
+  if (pub) return { page: pub };
+  return { page: "unknown" };
+}
+
+function isPublicPage(page: Route["page"]): page is PublicPage {
+  return page in PAGE_META;
+}
+
+export function App(props: { initialPage?: PublicPage; buildHash?: string } = {}) {
+  const [route, setRoute] = useState<Route>(() =>
+    props.initialPage ? { page: props.initialPage } : IS_BROWSER ? parseRoute(location.pathname, location.hash) : { page: "start" },
+  );
+  const buildLabel = props.buildHash ? props.buildHash.slice(0, 8) : BUILD;
   const [wallets, setWallets] = useState<WalletOption[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -85,15 +109,49 @@ export function App() {
   const walletChip = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
-    const onHash = () => {
+    const sync = () => {
       if (walletChip.current) walletChip.current.open = false;
-      setRoute(parseRoute(location.hash));
-      // "#how" is an anchor on the start page, not a route.
-      if (location.hash.startsWith("#/")) window.scrollTo(0, 0);
+      setRoute(parseRoute(location.pathname, location.hash));
+      if (!location.hash || location.hash.startsWith("#/")) window.scrollTo(0, 0);
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target || anchor.hasAttribute("download")) return;
+      const raw = anchor.getAttribute("href");
+      if (!raw || raw.startsWith("#") || raw.startsWith("mailto:") || raw.startsWith("tel:")) return;
+      let url: URL;
+      try {
+        url = new URL(anchor.href, location.href);
+      } catch {
+        return;
+      }
+      if (url.origin !== location.origin) return;
+      const pub = parsePublicPathname(url.pathname);
+      if (!pub) return;
+      event.preventDefault();
+      if (url.pathname !== location.pathname || url.search !== location.search || url.hash !== location.hash) {
+        history.pushState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+      sync();
+    };
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    document.addEventListener("click", onClick);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+      document.removeEventListener("click", onClick);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!IS_BROWSER || !isPublicPage(route.page)) return;
+    const meta = PAGE_META[route.page];
+    document.title = meta.title;
+    const desc = document.querySelector('meta[name="description"]');
+    if (desc) desc.setAttribute("content", meta.description);
+  }, [route.page]);
 
   useEffect(() => {
     const closeMenu = (event: Event) => {
@@ -209,7 +267,9 @@ export function App() {
   } else if (route.page === "open") {
     body = <OpenPage chainId={chain?.id} />;
   } else if (route.page === "technical") {
-    body = <TechnicalPage />;
+    body = <TechnicalPage build={buildLabel} />;
+  } else if (route.page === "faq") {
+    body = <FaqPage onConnect={() => setConnectOpen(true)} />;
   } else if (route.page === "privacy") {
     body = <PrivacyPage />;
   } else if (route.page === "terms") {
@@ -229,7 +289,7 @@ export function App() {
         <h1>This link does not lead to a Chronobox.</h1>
         <p class="lead">Check that the address is complete.</p>
         <div class="page-actions">
-          <a class="button button-primary" href="#/">
+          <a class="button button-primary" href={pageHref("start")}>
             Go to the start
           </a>
         </div>
@@ -307,7 +367,7 @@ export function App() {
               {/* Any Chronobox by its address: one watched as a guardian, one on another network, one handed over. */}
               <a
                 class="wallet-menu-link"
-                href="#/open"
+                href={pageHref("open")}
                 onClick={() => {
                   if (walletChip.current) walletChip.current.open = false;
                 }}
@@ -332,7 +392,8 @@ export function App() {
       <footer class="foot">
         <ByZodiac />
         <span class="muted">
-          <a href="#/technical">How it is built</a> ·{" "}
+          <a href={pageHref("technical")}>How it is built</a> ·{" "}
+          <a href={pageHref("faq")}>FAQ</a> ·{" "}
           {FEEDBACK ? (
             <>
               <button type="button" class="foot-link" onClick={() => setFeedbackOpen(true)}>
@@ -341,13 +402,13 @@ export function App() {
               ·{" "}
             </>
           ) : null}
-          <a href="#/legal">Legal & imprint</a> ·{" "}
+          <a href={pageHref("legal")}>Legal & imprint</a> ·{" "}
           <a href={REPO} target="_blank" rel="noreferrer noopener">
             GitHub
           </a>
           <span title="Build of the code that runs now. Build the same commit to compare.">
             {" "}
-            · {BUILD}
+            · {buildLabel}
           </span>
           {UPDATED ? " · updated since your last visit" : ""}
         </span>

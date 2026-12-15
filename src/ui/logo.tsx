@@ -1,3 +1,4 @@
+import { assetUrl, pageHref } from "../lib/seo.ts";
 import { SunArt } from "./art.tsx";
 
 /**
@@ -11,7 +12,7 @@ export function Mark(props: { size?: number }) {
 
 export function Lockup() {
   return (
-    <a class="lockup" href="#/" aria-label="Chronobox by Zodiac, start page">
+    <a class="lockup" href={pageHref("start")} aria-label="Chronobox by Zodiac, start page">
       <Mark />
       <span class="lockup-word">CHRONOBOX</span>
     </a>
@@ -24,8 +25,8 @@ export function ByZodiac() {
     <span class="by-zodiac">
       by
       <a href="https://zodiac.eco" target="_blank" rel="noreferrer noopener">
-        <img class="only-light" src="./zodiac-light.svg" alt="Zodiac" height="12" />
-        <img class="only-dark" src="./zodiac-dark.svg" alt="Zodiac" height="12" />
+        <img class="only-light" src={assetUrl("zodiac-light.svg")} alt="Zodiac" height="12" />
+        <img class="only-dark" src={assetUrl("zodiac-dark.svg")} alt="Zodiac" height="12" />
       </a>
     </span>
   );
