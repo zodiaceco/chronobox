@@ -163,7 +163,7 @@ export const FAQ_SECTIONS: FaqSection[] = [
         id: "thief-block",
         question: "Can a thief with my stolen key block my withdrawals?",
         answer:
-          "Yes. Because your controlling wallet can cancel queued withdrawals, someone holding a leaked copy of that key can keep cancelling your withdrawals too. The money is frozen, not stolen. Adding an optional guardian resolves this standoff: together, you and your guardian switch the Chronobox to a fresh wallet immediately.",
+          "Yes. Your wallet can cancel a queued withdrawal, so a person who has a copy of its key can cancel your withdrawals too, again and again. Your money is then locked, not stolen, and locked money is always better than stolen money. A guardian makes the lock temporary: you and your guardian move the Chronobox to a new wallet at once, and the stolen key controls nothing. Add the guardian before you need it. Adding one waits the full delay, and the thief could cancel that too.",
       },
       {
         id: "hardware-or-multisig",
