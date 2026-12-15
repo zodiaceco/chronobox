@@ -149,9 +149,9 @@ export const FAQ_SECTIONS: FaqSection[] = [
     items: [
       {
         id: "wrench-attack",
-        question: "How does Chronobox protect against a $5 wrench attack or physical coercion?",
+        question: "How does Chronobox protect me if somebody forces me to pay (a wrench attack)?",
         answer:
-          "Physical extortion and home invasions rely on an instant payout. Even if an attacker forces you to sign a withdrawal or hands over your hardware wallet, the on-chain time lock refuses to release the funds until the full delay expires. That removes the quick win and gives you, or an off-site guardian, days to cancel and get help.",
+          "Physical extortion and home invasions rely on an instant payout. Even if an attacker forces you to sign a withdrawal or to hand over your hardware wallet, the on-chain time lock refuses to release the funds until the full delay expires. That removes the quick win and gives you, or an off-site guardian, days to cancel and get help.",
       },
       {
         id: "stolen-key",
